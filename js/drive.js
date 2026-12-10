@@ -23,7 +23,7 @@ const ROAD = { // width (m), drivable by AI, marking style, layer order
   track: [4, 0, 'dirt', 2], pedestrian: [6, 0, 'paving', 2], footway: [2.5, 0, 'paving', 1], path: [2, 0, 'dirt', 1], cycleway: [2.5, 0, 'cycle', 1], steps: [2, 0, 'paving', 1], bridleway: [2, 0, 'dirt', 1]
 };
 const SIGKIND = { traffic_signals: 'Signal', stop: 'STOP', give_way: 'Give way', crossing: 'Crossing', level_crossing: 'Rail crossing' };
-const POI_COL = { hospital: '#e8251a', clinic: '#e8251a', pharmacy: '#16a34a', doctors: '#e8251a', fuel: '#f59e0b', school: '#2563eb', college: '#2563eb', university: '#2563eb', place_of_worship: '#9333ea', restaurant: '#ea580c', cafe: '#ea580c', fast_food: '#ea580c', bank: '#0891b2', atm: '#0891b2', police: '#1e40af', shop: '#d97706', hotel: '#db2777' };
+const POI_COL = { building: '#9aa4b2', hospital: '#e8251a', clinic: '#e8251a', pharmacy: '#16a34a', doctors: '#e8251a', fuel: '#f59e0b', school: '#2563eb', college: '#2563eb', university: '#2563eb', place_of_worship: '#9333ea', restaurant: '#ea580c', cafe: '#ea580c', fast_food: '#ea580c', bank: '#0891b2', atm: '#0891b2', police: '#1e40af', shop: '#d97706', hotel: '#db2777' };
 // Countries that drive on the LEFT (rough boxes: lon1,lat1,lon2,lat2)
 const LEFT = [[-11, 49.8, 2, 61], [68, 6, 97.3, 35.7], [60.8, 23.6, 77.8, 37.1], [129, 30, 146, 46], [112, -44, 154, -10], [166, -47.5, 179, -34], [16, -35, 33, -17], [29, -12, 42, 5], [97.3, 5.6, 105.7, 20.5], [95, -11, 141, 5], [99.5, 1, 104.5, 7.5], [113.8, 22.1, 114.5, 22.6]];
 
@@ -51,7 +51,7 @@ const S = {
   veh: store.get('veh', 'car'), pos: new THREE.Vector3(), y: 0, heading: 0, speed: 0, steer: 0, keys: {},
   cam: 'chase', sense: 100, onRoad: true, offT: 0, running: false, countdown: false, route: null,
   time: store.get('time', 'day'), gfx: store.get('gfx', matchMedia('(pointer:coarse)').matches ? 'low' : 'high'),
-  labels: true, leftHand: false, areaC: null, loading: false, wheelRot: 0
+  labels: true, photo: store.get('photo', true), leftHand: false, areaC: null, loading: false, wheelRot: 0
 };
 
 /* ================= RENDERER / SCENE ================= */
@@ -123,6 +123,7 @@ function roadTex(style) {
     if (style === 'cycle') { noise(g, w, h, '#9c4a3c', .15, 6000); return; }
     noise(g, w, h, style === 'hw' ? '#2f3237' : '#3a3d42', .18, 14000, 2);
     for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(0,0,0,.08)'; g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 20 + Math.random() * 40, 8 + Math.random() * 30, 0, 0, 7); g.fill(); }
+    if (style === 'plain') return;
     if (style === 'minor') { g.fillStyle = 'rgba(235,235,225,.55)'; g.fillRect(w / 2 - 3, 0, 6, h * .4); return; }
     g.fillStyle = 'rgba(240,240,232,.9)'; g.fillRect(8, 0, 6, h); g.fillRect(w - 14, 0, 6, h);
     if (style === 'hw') { g.fillStyle = '#e8c33a'; g.fillRect(w / 2 - 8, 0, 5, h); g.fillRect(w / 2 + 3, 0, 5, h); g.fillStyle = 'rgba(240,240,232,.9)'; g.fillRect(w / 4 - 2, 0, 5, h * .4); g.fillRect(3 * w / 4 - 2, 0, 5, h * .4); }
@@ -158,13 +159,14 @@ const TEX = {};
 const MAT = {};
 const FACADE = {};
 function buildMaterials() {
-  for (const s of ['hw', 'major', 'minor', 'paving', 'dirt', 'cycle']) TEX['road_' + s] = roadTex(s);
+  for (const s of ['hw', 'major', 'minor', 'paving', 'dirt', 'cycle', 'plain']) TEX['road_' + s] = roadTex(s);
   TEX.grass = cnv(256, 256, (g, w, h) => { noise(g, w, h, '#5d7a3a', .22, 9000, 3); for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(${90 + Math.random() * 40},${110 + Math.random() * 40},50,.4)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 6); } });
   TEX.ground = cnv(256, 256, (g, w, h) => { noise(g, w, h, '#7f8470', .2, 9000, 3); for (let i = 0; i < 40; i++) { g.fillStyle = 'rgba(70,95,45,.18)'; g.beginPath(); g.ellipse(Math.random() * w, Math.random() * h, 10 + Math.random() * 30, 6 + Math.random() * 20, 0, 0, 7); g.fill(); } });
   TEX.side = cnv(256, 256, (g, w, h) => { noise(g, w, h, '#b7b3aa', .1, 5000); g.strokeStyle = 'rgba(0,0,0,.2)'; for (let y = 0; y < h; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke(); });
   TEX.roof = cnv(256, 256, (g, w, h) => noise(g, w, h, '#77746d', .25, 9000, 2));
   TEX.water = cnv(256, 256, (g, w, h) => { noise(g, w, h, '#2f5f7a', .12, 3000, 4); });
   const std = (map, rough = 0.9, extra = {}) => new THREE.MeshStandardMaterial(Object.assign({ map, roughness: rough, metalness: 0 }, extra));
+  MAT.road_plain = std(TEX.road_plain, .85, { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
   for (const s of ['hw', 'major', 'minor', 'paving', 'dirt', 'cycle']) MAT['road_' + s] = std(TEX['road_' + s], 0.85, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   MAT.grass = std(TEX.grass, 1, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   MAT.ground = std(TEX.ground, 1);
@@ -205,6 +207,38 @@ node["natural"="tree"]${b};node["highway"~"^(traffic_signals|stop|give_way|cross
 node["amenity"~"^(hospital|clinic|pharmacy|doctors|fuel|school|college|university|place_of_worship|restaurant|cafe|fast_food|bank|atm|police|hotel)$"]${b};
 node["shop"]${b};node["tourism"="hotel"]${b};way["amenity"~"^(hospital|school|place_of_worship|fuel)$"]${a};
 );out body geom qt;`;
+}
+
+/* ================= SATELLITE GROUND (real photo of the place) ================= */
+const SAT = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
+const tileXY = (lon, lat, z) => { const n = 2 ** z; return [Math.floor((lon + 180) / 360 * n), Math.floor((1 - Math.log(Math.tan(lat * D2R) + 1 / Math.cos(lat * D2R)) / Math.PI) / 2 * n)]; };
+const tileLL = (x, y, z) => { const n = 2 ** z; return [x / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / D2R]; };
+const loadImg = url => new Promise(res => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
+async function satPlane(cLon, cLat, radius, z, maxTiles, onProg) {
+  const [cx, cy] = tileXY(cLon, cLat, z), mpt = 40075016 * Math.cos(cLat * D2R) / 2 ** z;
+  const r = Math.min(Math.ceil(radius / mpt), Math.floor(Math.sqrt(maxTiles) / 2));
+  const x0 = cx - r, x1 = cx + r, y0 = cy - r, y1 = cy + r;
+  const c = document.createElement('canvas'); c.width = (x1 - x0 + 1) * 256; c.height = (y1 - y0 + 1) * 256; const g = c.getContext('2d'); g.fillStyle = '#6b7060'; g.fillRect(0, 0, c.width, c.height);
+  const jobs = []; for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) jobs.push([x, y]);
+  let ok = 0, done = 0, idx = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => { while (idx < jobs.length) { const [x, y] = jobs[idx++]; const im = await loadImg(`${SAT}${z}/${y}/${x}`); if (im) { g.drawImage(im, (x - x0) * 256, (y - y0) * 256); ok++; } done++; onProg && onProg(done / jobs.length); } }));
+  if (!ok) return null;
+  try { g.getImageData(0, 0, 1, 1); } catch (e) { return null; }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.userData.sat = true;
+  const nw = tileLL(x0, y0, z), se = tileLL(x1 + 1, y1 + 1, z), [wx, nz] = toW(nw[0], nw[1]), [ex, sz] = toW(se[0], se[1]);
+  const geo = new THREE.PlaneGeometry(ex - wx, sz - nz); geo.rotateX(-Math.PI / 2); geo.translate((wx + ex) / 2, 0, (nz + sz) / 2);
+  return { geo, tex, cx: (wx + ex) / 2, cz: (nz + sz) / 2 };
+}
+let satBase = null, satDetail = null, satBusy = false;
+function satMesh(p, y, off) { const m = new THREE.Mesh(p.geo, new THREE.MeshStandardMaterial({ map: p.tex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off })); m.position.y = y; m.receiveShadow = true; return m; }
+async function updateSatDetail(force) {
+  if (satBusy || !satBase || !S.photo) return; const c = satDetail && satDetail.userData;
+  if (!force && c && Math.hypot(c.cx - S.pos.x, c.cz - S.pos.z) < 160) return;
+  satBusy = true; const [lon, lat] = toLL(S.pos.x, S.pos.z); const o = O.slice();
+  const p = await satPlane(lon, lat, 380, 18, 64); satBusy = false;
+  if (!p || O[0] !== o[0] || O[1] !== o[1]) return;
+  if (satDetail) { world.remove(satDetail); satDetail.geometry.dispose(); satDetail.material.map.dispose(); }
+  satDetail = satMesh(p, .01, -.6); satDetail.userData = { cx: p.cx, cz: p.cz }; world.add(satDetail);
 }
 
 /* ================= WORLD BUILDING ================= */
@@ -299,11 +333,12 @@ function bridgeHeights(pts, t) {
   return hs;
 }
 
-async function buildWorld(data) {
+async function buildWorld(data, sat) {
   world.removeFromParent(); disposeGroup(world); world = new THREE.Group(); scene.add(world);
   W.segs = []; W.grid = new Map(); W.bgrid = new Map(); W.signals = []; W.pois = []; W.roadsByWay = [];
   const roadGeo = {}, sideGeo = [], bridgeGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], lampPts = [], hospitals = [];
-  const els = data.elements; let done = 0;
+  const els = data.elements; let done = 0; const nodeUse = new Map();
+  satDetail = null; satBase = null;
   const ways = els.filter(e => e.type === 'way' && e.geometry && e.geometry.length > 1);
   const pt = g => toW(g.lon, g.lat);
   for (const w of ways) {
@@ -322,6 +357,7 @@ async function buildWorld(data) {
         for (const s of [-1, 1]) bridgeGeo.push(bridgeSide(P, hs, wd, s));
         let acc = 0; for (let i = 1; i < P.length; i++) { const L = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); acc += L; if (acc > 22 && hs[i] > 3) { acc = 0; pillarM.push([P[i][0], P[i][1], hs[i]]); } }
       }
+      if (style !== 'dirt' && style !== 'paving' && w.nodes && w.nodes.length === P.length) w.nodes.forEach((id, i) => { const u = nodeUse.get(id); if (u) { u.n++; u.w = Math.max(u.w, wd); u.y = Math.max(u.y, hs[i] + y); } else nodeUse.set(id, { n: 1, w: wd, y: hs[i] + y, p: P[i] }); });
       const name = t['name:en'] || t.name || '', loc = t['name:en'] && t.name && t.name !== t['name:en'] ? t.name : '';
       const way = { id: w.id, t, P, hs, wd, name, loc, drive, oneway: t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.highway === 'motorway' ? 1 : t.oneway === '-1' ? -1 : 0, nodes: w.nodes || [], speed: { motorway: 25, trunk: 20, primary: 15, secondary: 13, tertiary: 12 }[t.highway] || 9 };
       for (let i = 1; i < P.length; i++) { const s = { a: P[i - 1], b: P[i], w: wd, way, i }; W.segs.push(s); gridAdd(W.grid, P[i - 1][0], P[i - 1][1], P[i][0], P[i][1], s); }
@@ -341,12 +377,14 @@ async function buildWorld(data) {
       let area = 0; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; } area = Math.abs(area / 2);
       if (area < 8) continue;
       const h = buildingHeight(t, w.id, area), kind = facadeKind(t, h, w.id), tint = new THREE.Color(TINTS[Math.floor(hash(w.id + 3) * TINTS.length)]).convertSRGBToLinear();
+      const solid = !/^(roof|carport|canopy|bridge|construction|ruins|no|transportation|grandstand|shelter)$/.test(t.building) && !(parseFloat(t.layer) > 0) && !t.min_height && !t['building:min_level'];
+      if (!solid) { try { roofGeo.push(flatPoly(ring, Math.min(h, 5), 8)); } catch (e) { } continue; }
       (wallGeo[kind] = wallGeo[kind] || []).push(walls(ring, h, tint));
       try { roofGeo.push(flatPoly(ring, h, 8)); } catch (e) { }
       let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
       const b = { ring, bb: [x0, z0, x1, z1], h }; gridAdd(W.bgrid, x0, z0, x1, z1, b);
       if (kind === 'hosp' || t.amenity === 'hospital') hospitals.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, h, name: t['name:en'] || t.name || 'Hospital' });
-      else if (t.amenity && POI_COL[t.amenity] && (t.name || t['name:en'])) W.pois.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: h + 3, kind: t.amenity, name: t['name:en'] || t.name });
+      else if (t.name || t['name:en']) W.pois.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: h + 2.5, kind: POI_COL[t.amenity] ? t.amenity : t.shop ? 'shop' : 'building', name: t['name:en'] || t.name });
       continue;
     }
     if (t.amenity && POI_COL[t.amenity] && (t.name || t['name:en'])) { let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); W.pois.push({ x: cx / ring.length, z: cz / ring.length, y: 8, kind: t.amenity, name: t['name:en'] || t.name }); }
@@ -365,7 +403,7 @@ async function buildWorld(data) {
     if (e.type !== 'node') continue; const t = e.tags || {}, [x, z] = toW(e.lon, e.lat);
     if (t.natural === 'tree') treePts.push([x, z, .9 + rnd() * .6]);
     else if (t.highway && SIGKIND[t.highway] || t.railway === 'level_crossing') { const kind = t.railway === 'level_crossing' ? 'level_crossing' : t.highway; W.signals.push({ id: e.id, kind, x, z, phase: e.id % 25, state: {} }); }
-    else { const k = t.amenity || (t.shop ? 'shop' : t.tourism === 'hotel' ? 'hotel' : null); const name = t['name:en'] || t.name; if (k && name) W.pois.push({ x, z, y: 6, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
+    else { const k = t.amenity || (t.shop ? 'shop' : t.tourism === 'hotel' ? 'hotel' : null); const name = t['name:en'] || t.name; if (k && name) W.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
   }
   loadMsg('Placing roads, buildings and trees…', .92); await sleep(0);
   const add = (geos, mat, opts = {}) => {
@@ -374,9 +412,13 @@ async function buildWorld(data) {
     for (const list of buckets.values()) { const g = list.length === 1 ? list[0] : mergeGeometries(list, false); if (!g) continue; g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.receiveShadow = opts.rs !== false; m.castShadow = !!opts.cs; world.add(m); if (list.length > 1) list.forEach(x => x.dispose()); }
   };
   // ground
-  const gnd = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), MAT.ground); gnd.rotation.x = -Math.PI / 2; gnd.receiveShadow = true; TEX.ground.repeat.set(1000, 1000); world.add(gnd);
+  const gnd = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), MAT.ground); gnd.rotation.x = -Math.PI / 2; gnd.position.y = sat ? -.08 : 0; gnd.receiveShadow = true; TEX.ground.repeat.set(1000, 1000); world.add(gnd);
   TEX.grass.repeat.set(1, 1);
+  if (sat) { satBase = satMesh(sat, 0, -.3); world.add(satBase); waterGeo.length = 0; grassGeo.length = 0; }
   add(grassGeo, MAT.grass); add(waterGeo, MAT.water); add(sideGeo, MAT.side);
+  const caps = []; for (const u of nodeUse.values()) if (u.n > 1) { const c = new THREE.CircleGeometry(u.w / 2 * 1.02, 20); c.rotateX(-Math.PI / 2); c.translate(u.p[0], u.y + .002, u.p[1]); caps.push(c); }
+  add(caps, MAT.road_plain);
+  for (let i = treePts.length - 1; i >= 0; i--) { const p = treePts[i], nr = nearestSeg(p[0], p[1]); if ((nr && nr.e < 1.8) || buildingAt(p[0], p[1]) > 0) treePts.splice(i, 1); }
   add(railGeo, new THREE.MeshStandardMaterial({ color: 0x6b5a4a, roughness: 1 }));
   for (const s in roadGeo) add(roadGeo[s], MAT['road_' + s]);
   add(bridgeGeo, MAT.concrete, { cs: true });
@@ -426,30 +468,32 @@ function bridgeSide(P, hs, wd, s) {
 const bridgeMatSide = () => { MAT.concrete.side = THREE.DoubleSide; };
 function makeCross() { const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: 0xe8251a, emissive: 0xe8251a, emissiveIntensity: .6 }); g.add(new THREE.Mesh(new THREE.BoxGeometry(6, 2, .6), m), new THREE.Mesh(new THREE.BoxGeometry(2, 6, .6), m)); const g2 = g.clone(); g2.rotation.y = Math.PI / 2; const o = new THREE.Group(); o.add(g, g2); return o; }
 function inPoly(x, z, r) { let ins = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, zi] = r[i], [xj, zj] = r[j]; if (((zi > z) !== (zj > z)) && (x < (xj - xi) * (z - zi) / (zj - zi) + xi)) ins = !ins; } return ins; }
-function disposeGroup(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+function disposeGroup(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map && o.material.map.userData.sat) { o.material.map.dispose(); o.material.dispose(); } }); }
 
 /* ================= LABELS (signboards) ================= */
 const labelCache = new Map(); let labelGroup = new THREE.Group();
 function labelTex(text, color) {
   const key = text + color; if (labelCache.has(key)) return labelCache.get(key);
-  const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = '700 44px Inter, sans-serif';
-  const tw = Math.min(900, g.measureText(text).width); c.width = tw + 110; c.height = 84; g.font = '700 44px Inter, sans-serif';
-  g.fillStyle = 'rgba(14,16,19,.88)'; g.beginPath(); g.roundRect(0, 0, c.width, c.height, 18); g.fill();
-  g.fillStyle = color; g.beginPath(); g.arc(42, 42, 22, 0, 7); g.fill(); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, 80, 44, tw);
+  const c = document.createElement('canvas'), g = c.getContext('2d'); const F = '600 34px Inter, system-ui, sans-serif'; g.font = F;
+  const tw = Math.min(700, g.measureText(text).width); c.width = tw + 64; c.height = 56; g.font = F;
+  g.fillStyle = 'rgba(12,14,18,.72)'; g.beginPath(); g.roundRect(0, 4, c.width, 48, 24); g.fill();
+  g.fillStyle = color; g.beginPath(); g.arc(26, 28, 10, 0, 7); g.fill();
+  g.lineWidth = 5; g.strokeStyle = 'rgba(0,0,0,.6)'; g.textBaseline = 'middle'; g.strokeText(text, 46, 29, tw); g.fillStyle = '#fff'; g.fillText(text, 46, 29, tw);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const r = { t, a: c.width / c.height }; labelCache.set(key, r); return r;
 }
 function buildLabels() {
   labelGroup = new THREE.Group(); world.add(labelGroup);
   for (const p of W.pois) {
     const { t, a } = labelTex(p.name.slice(0, 40), POI_COL[p.kind] || '#ffd23f');
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, fog: false })); const h = p.big ? 4 : 2.2;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, fog: false, sizeAttenuation: false })); const h = p.big ? .05 : .034;
     sp.scale.set(h * a, h, 1); sp.position.set(p.x, p.y, p.z); sp.userData.p = p; sp.visible = false; labelGroup.add(sp);
   }
 }
 function updateLabels() {
   labelGroup.visible = S.labels;
   if (!S.labels) return;
-  for (const sp of labelGroup.children) { const p = sp.userData.p, d = Math.hypot(p.x - S.pos.x, p.z - S.pos.z); sp.visible = d < (p.big ? 600 : 170); }
+  const L = []; for (const sp of labelGroup.children) { const p = sp.userData.p; sp.userData.d = Math.hypot(p.x - S.pos.x, p.z - S.pos.z); sp.visible = false; if (sp.userData.d < (p.big ? 700 : 260)) L.push(sp); }
+  L.sort((a, b) => a.userData.d - b.userData.d).slice(0, 45).forEach(sp => sp.visible = true);
 }
 
 /* ================= TRAFFIC SIGNALS ================= */
@@ -523,6 +567,7 @@ function heightAt(x, z, cur) {
   }
   return best;
 }
+function buildingAt(x, z) { for (const b of gridNear(W.bgrid, x, z)) { if (x < b.bb[0] || x > b.bb[2] || z < b.bb[1] || z > b.bb[3]) continue; if (inPoly(x, z, b.ring)) return b.h; } return 0; }
 function hitBuilding(x, z) { for (const b of gridNear(W.bgrid, x, z)) { if (x < b.bb[0] || x > b.bb[2] || z < b.bb[1] || z > b.bb[3]) continue; if (inPoly(x, z, b.ring)) return true; } return false; }
 
 /* ================= VEHICLE MODELS ================= */
@@ -679,7 +724,8 @@ function updateAI(dt) {
     a.mesh.parts.wheels.forEach(w => w.parts.spin.rotation.x -= a.v * dt / .36);
     // bump with player
     const pdx = a.mesh.position.x - S.pos.x, pdz = a.mesh.position.z - S.pos.z;
-    if (Math.hypot(pdx, pdz) < (a.len / 2 + (S.veh === 'car' ? 1.6 : .8)) && Math.abs(a.mesh.position.y - S.y) < 2) { if (Math.abs(S.speed) > 3) { penal(3, 'Crash! Keep a safe distance from other vehicles.'); beep(90, .3); } S.speed *= -.3; S.pos.x -= pdx * .15; S.pos.z -= pdz * .15; a.v = 0; }
+    const along = Math.abs(pdx * fx + pdz * fz), side = Math.abs(pdx * fz - pdz * fx);
+    if (along < a.len / 2 + (S.veh === 'car' ? 2.1 : .9) && side < (S.veh === 'car' ? 1.85 : 1.1) && Math.abs(a.mesh.position.y - S.y) < 2) { if (Math.abs(S.speed) > 3) { penal(3, 'Crash! Keep a safe distance from other vehicles.'); beep(90, .3); } S.speed *= -.3; S.pos.x -= pdx * .15; S.pos.z -= pdz * .15; a.v = 0; }
   }
   if (Math.random() < .2) spawnAI();
 }
@@ -723,14 +769,15 @@ function physics(dt) {
   S.heading = (S.heading + S.steer * turn * dt * Math.min(1, Math.abs(S.speed) / 3) * Math.sign(S.speed) + 360) % 360;
   const fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R), d = S.speed * dt;
   const nx = S.pos.x + fx * d, nz = S.pos.z + fz * d, sg = Math.sign(S.speed) || 1;
-  if (Math.abs(S.speed) > .2 && S.y < 1 && hitBuilding(nx + fx * sg * (S.veh === 'car' ? 2.3 : 1), nz + fz * sg * (S.veh === 'car' ? 2.3 : 1))) {
+  const nr0 = nearestSeg(S.pos.x, S.pos.z);
+  if (Math.abs(S.speed) > .2 && S.y < 1 && !(nr0 && nr0.e < .5) && hitBuilding(nx + fx * sg * (S.veh === 'car' ? 2.3 : 1), nz + fz * sg * (S.veh === 'car' ? 2.3 : 1))) {
     if (Math.abs(S.speed) > 4) { penal(2, 'Bump! Watch the buildings.'); beep(90, .2); camShake = .5; }
     S.speed *= -.25; return;
   }
   S.pos.x = nx; S.pos.z = nz;
   const gh = heightAt(S.pos.x, S.pos.z, S.y); S.y += (gh - S.y) * Math.min(1, dt * 10);
-  const nr = nearestSeg(S.pos.x, S.pos.z), was = S.onRoad; S.onRoad = nr ? (nr.e < 1.2 || S.y > 1) : !W.segs.length;
-  if (!S.onRoad) { S.offT += dt; if (S.offT > 3) { S.offT = 0; S.sense = Math.max(0, S.sense - 1); } if (was) tip('Off road. Press R to get back on the road.', 1800); } else S.offT = 0;
+  const nr = nearestSeg(S.pos.x, S.pos.z), was = S.onRoad; S.onRoad = nr ? (nr.e < 3.5 || S.y > 1) : !W.segs.length;
+  if (!S.onRoad) { S.offT += dt; if (S.offT > 2.5 && !S.offWarned) { S.offWarned = true; tip('You left the road. Press R to get back on it.', 2200); } if (S.offT > 6) { S.offT = 2.6; S.sense = Math.max(0, S.sense - 1); } } else { S.offT = 0; S.offWarned = false; }
   // area streaming: rebuild around you when you drive far
   if (!S.route && !S.loading && Math.hypot(S.pos.x - S.areaC[0], S.pos.z - S.areaC[1]) > AREA_R * .7) { const [lon, lat] = toLL(S.pos.x, S.pos.z); loadArea(lat, lon, true); }
 }
@@ -856,12 +903,14 @@ async function loadArea(lat, lon, keepPlayer) {
   let data;
   try { data = await fetchOverpass(areaQuery(lat, lon, AREA_R), n => loadMsg(`Downloading real streets and buildings… ${(n / 1048576).toFixed(1)} MB`, Math.min(.5, .05 + n / 25e6))); }
   catch (e) { $('lerr').textContent = 'Could not download the map data (' + (e.message || e) + '). The free map server may be busy. Please try again in a minute.'; $('lback').classList.remove('hidden'); $('lback').textContent = 'Try again'; $('lback').onclick = () => loadArea(lat, lon, keepPlayer); S.loading = false; return; }
+  let sat = null;
+  if (S.photo) { loadMsg('Downloading the real satellite photo of this place…', .5); sat = await satPlane(lon, lat, AREA_R + 100, 17, 144, f => loadMsg('Downloading the real satellite photo of this place… ' + Math.round(f * 100) + '%', .5 + f * .05)); }
   loadMsg('Building the world…', .55); await sleep(30);
-  await buildWorld(data);
+  await buildWorld(data, sat);
   if (keepLL) { const [x, z] = toW(keepLL[0], keepLL[1]); S.pos.set(x, 0, z); S.y = keepY; } else { S.pos.set(0, 0, 0); snapToRoad(); }
   if (!W.segs.length) { $('lerr').textContent = 'No roads found here. Try a town, village or city.'; $('lback').classList.remove('hidden'); $('lback').textContent = 'Back to the globe'; $('lback').onclick = () => location.href = 'index.html'; S.loading = false; return; }
   camPos.set(S.pos.x, S.y + 30, S.pos.z + 30);
-  applyTime(); applyGfx(); spawnAI();
+  applyTime(); applyGfx(); spawnAI(); updateSatDetail(true);
   loadMsg('Ready!', 1); await sleep(150);
   $('loader').style.display = 'none'; $('hud').classList.remove('hidden');
   S.loading = false; S.running = true;
@@ -883,7 +932,7 @@ function frame(now) {
   ud.front.forEach(w => w.rotation.y = -S.steer * .45);
   if (S.veh === 'car') { player.rotation.z = S.steer * Math.min(1, Math.abs(S.speed) / 20) * .04; ud.tl.emissiveIntensity = S.keys.down ? 4 : (S.time === 'day' ? .6 : 2); }
   else { pedal += (S.keys.up ? Math.max(4, S.speed * 2.2) : Math.abs(S.speed) * 1.2) * dt; animateBike(player, pedal); player.rotation.z = -S.steer * Math.min(1, Math.abs(S.speed) / 6) * .22; }
-  updateCamera(dt); hud(dt); drawMini();
+  updateCamera(dt); hud(dt); drawMini(); if ((S.satT = (S.satT || 0) + dt) > 2) { S.satT = 0; updateSatDetail(); }
   if (engG) { engG.gain.setTargetAtTime(soundOn && S.veh === 'car' ? .045 : 0, AC.currentTime, .1); eng.frequency.setTargetAtTime(48 + Math.abs(S.speed) * 5 + (S.keys.up ? 18 : 0), AC.currentTime, .08); }
   if (S.gfx === 'high') composer.render(); else renderer.render(scene, camera);
 }
@@ -895,6 +944,8 @@ $('vBike').onclick = () => { S.veh = 'bike'; store.set('veh', 'bike'); makePlaye
 $('bRace').onclick = () => startRace(); $('bFree').onclick = endRace;
 $('bCam').onclick = () => { S.cam = S.cam === 'chase' ? 'far' : S.cam === 'far' ? 'hood' : 'chase'; tip({ chase: 'Chase camera', far: 'High camera: see more of the area', hood: 'Driver view' }[S.cam], 1300); };
 $('bTime').onclick = () => { S.time = S.time === 'day' ? 'sunset' : S.time === 'sunset' ? 'night' : 'day'; store.set('time', S.time); applyTime(); };
+$('bPhoto').onclick = () => { S.photo = !S.photo; store.set('photo', S.photo); $('bPhoto').classList.toggle('on', S.photo); const [lon, lat] = toLL(S.pos.x, S.pos.z); if (!S.route) loadArea(lat, lon, true); };
+$('bPhoto').classList.toggle('on', S.photo);
 $('bLabels').onclick = () => { S.labels = !S.labels; $('bLabels').classList.toggle('on', S.labels); updateLabels(); };
 $('bGfx').onclick = () => { S.gfx = S.gfx === 'high' ? 'low' : 'high'; store.set('gfx', S.gfx); applyGfx(); tip(S.gfx === 'high' ? 'High graphics: shadows, glow, more traffic' : 'Fast graphics: smoother on slower devices', 2000); };
 $('bSound').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn); $('bSound').classList.toggle('on', soundOn); if (soundOn) audio(); };
