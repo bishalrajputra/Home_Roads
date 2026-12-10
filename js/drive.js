@@ -23,11 +23,26 @@ const ROAD = { // width (m), drivable by AI, marking style, layer order
   track: [4, 0, 'dirt', 2], pedestrian: [6, 0, 'paving', 2], footway: [2.5, 0, 'paving', 1], path: [2, 0, 'dirt', 1], cycleway: [2.5, 0, 'cycle', 1], steps: [2, 0, 'paving', 1], bridleway: [2, 0, 'dirt', 1]
 };
 const SIGKIND = { traffic_signals: 'Signal', stop: 'STOP', give_way: 'Give way', crossing: 'Crossing', level_crossing: 'Rail crossing' };
-const POI_COL = { building: '#9aa4b2', hospital: '#e8251a', clinic: '#e8251a', pharmacy: '#16a34a', doctors: '#e8251a', fuel: '#f59e0b', school: '#2563eb', college: '#2563eb', university: '#2563eb', place_of_worship: '#9333ea', restaurant: '#ea580c', cafe: '#ea580c', fast_food: '#ea580c', bank: '#0891b2', atm: '#0891b2', police: '#1e40af', shop: '#d97706', hotel: '#db2777' };
+const POI_COL = { building: '#9aa4b2', tree: '#3f9b3a', water: '#38bdf8', park: '#4ade80', forest: '#15803d', temple: '#f97316', market: '#eab308', place: '#ffffff', library: '#2563eb', cinema: '#db2777', bus_station: '#0ea5e9', marketplace: '#eab308', community_centre: '#94a3b8', stadium: '#22c55e', sports_centre: '#22c55e', historic: '#a16207', tourism: '#db2777', office: '#64748b', hospital: '#e8251a', clinic: '#e8251a', pharmacy: '#16a34a', doctors: '#e8251a', fuel: '#f59e0b', school: '#2563eb', college: '#2563eb', university: '#2563eb', place_of_worship: '#9333ea', restaurant: '#ea580c', cafe: '#ea580c', fast_food: '#ea580c', bank: '#0891b2', atm: '#0891b2', police: '#1e40af', shop: '#d97706', hotel: '#db2777' };
 // Countries that drive on the LEFT (rough boxes: lon1,lat1,lon2,lat2)
 const LEFT = [[-11, 49.8, 2, 61], [68, 6, 97.3, 35.7], [60.8, 23.6, 77.8, 37.1], [129, 30, 146, 46], [112, -44, 154, -10], [166, -47.5, 179, -34], [16, -35, 33, -17], [29, -12, 42, 5], [97.3, 5.6, 105.7, 20.5], [95, -11, 141, 5], [99.5, 1, 104.5, 7.5], [113.8, 22.1, 114.5, 22.6]];
 
 /* ================= HELPERS ================= */
+function poiKind(t) {
+  if (t.amenity === 'place_of_worship') return 'temple';
+  if (t.amenity && POI_COL[t.amenity]) return t.amenity;
+  if (t.amenity) return 'office';
+  if (t.shop) return 'shop';
+  if (t.tourism) return t.tourism === 'hotel' ? 'hotel' : 'tourism';
+  if (t.natural === 'water' || t.water || t.landuse === 'reservoir') return 'water';
+  if (t.leisure === 'park' || t.leisure === 'garden' || t.landuse === 'recreation_ground' || t.landuse === 'village_green') return 'park';
+  if (t.landuse === 'forest' || t.natural === 'wood') return 'forest';
+  if (t.leisure) return POI_COL[t.leisure] ? t.leisure : 'park';
+  if (t.historic) return 'historic';
+  if (t.office) return 'office';
+  if (t.place) return 'place';
+  return null;
+}
 const $ = id => document.getElementById(id);
 const D2R = Math.PI / 180, ER = 6378137;
 let O = [0, 0]; // world origin lon,lat
@@ -206,11 +221,11 @@ function tileQuery(so, we, no, ea) {
   return `[out:json][timeout:60][maxsize:200000000];(
 way["highway"]${a};way["building"]${a};
 way["landuse"~"^(grass|park|forest|meadow|recreation_ground|village_green|cemetery|farmland|orchard)$"]${a};
-way["leisure"~"^(park|garden|pitch|playground)$"]${a};way["natural"~"^(water|wood|grassland|scrub)$"]${a};
+way["leisure"]${a};way["natural"~"^(water|wood|grassland|scrub)$"]${a};
 way["waterway"~"^(river|canal|stream)$"]${a};way["railway"="rail"]${a};
 node["natural"="tree"]${a};node["highway"~"^(traffic_signals|stop|give_way|crossing)$"]${a};node["railway"="level_crossing"]${a};
-node["amenity"~"^(hospital|clinic|pharmacy|doctors|fuel|school|college|university|place_of_worship|restaurant|cafe|fast_food|bank|atm|police|hotel)$"]${a};
-node["shop"]${a};node["tourism"="hotel"]${a};
+node["amenity"]${a};node["shop"]${a};node["tourism"]${a};node["leisure"]${a};node["historic"]${a};node["office"]["name"]${a};node["place"]${a};node["highway"="street_lamp"]${a};
+way["amenity"]${a};way["shop"]${a};way["tourism"]${a};way["historic"]${a};way["water"]${a};way["landuse"~"^(reservoir|basin)$"]${a};
 );out body geom qt;`;
 }
 /* ================= SATELLITE GROUND (real photo of the place) ================= */
@@ -340,7 +355,7 @@ function bridgeHeights(pts, t) {
 
 async function buildTile(T, data, sat) {
   const first = !S.running;
-  const roadGeo = {}, sideGeo = [], bridgeGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], lampPts = [], hospitals = [];
+  const bigTrees = [], roadGeo = {}, sideGeo = [], bridgeGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], lampPts = [], hospitals = [];
   const els = data.elements; let done = 0; const nodeUse = new Map();
   const ways = els.filter(e => e.type === 'way' && e.geometry && e.geometry.length > 1);
   const pt = g => toW(g.lon, g.lat);
@@ -357,7 +372,7 @@ async function buildTile(T, data, sat) {
       const hs = bridgeHeights(P, t), isB = hs.some(h => h > .5);
       const y = .04 + layer * .006;
       const g = ribbon(P, hs, wd, 12, y); if (g) (roadGeo[style] = roadGeo[style] || []).push(g);
-      if (drive && !isB && t.highway !== 'service') { const sw = ribbon(P, null, wd + 5, 6, .02); if (sw) sideGeo.push(sw); }
+      if (!sat && drive && !isB && t.highway !== 'service') { const sw = ribbon(P, null, wd + 5, 6, .02); if (sw) sideGeo.push(sw); }
       if (isB) { // bridge deck, sides and pillars
         for (const s of [-1, 1]) bridgeGeo.push(bridgeSide(P, hs, wd, s));
         let acc = 0; for (let i = 1; i < P.length; i++) { const L = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); acc += L; if (acc > 22 && hs[i] > 3) { acc = 0; pillarM.push([P[i][0], P[i][1], hs[i]]); } }
@@ -367,10 +382,6 @@ async function buildTile(T, data, sat) {
       const way = { id: w.id, t, P, hs, wd, name, loc, drive, oneway: t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.highway === 'motorway' ? 1 : t.oneway === '-1' ? -1 : 0, nodes: w.nodes || [], speed: { motorway: 25, trunk: 20, primary: 15, secondary: 13, tertiary: 12 }[t.highway] || 9 };
       for (let i = 1; i < P.length; i++) { const s = { a: P[i - 1], b: P[i], w: wd, way, i }; T.segs.push(s); gridAdd(W.grid, P[i - 1][0], P[i - 1][1], P[i][0], P[i][1], s); }
       if (drive) T.ways.push(way);
-      // street lamps along bigger roads
-      if (style === 'major' || style === 'hw') { let acc = 0, side = 1; for (let i = 1; i < P.length; i++) { const dx = P[i][0] - P[i - 1][0], dz = P[i][1] - P[i - 1][1], L = Math.hypot(dx, dz); for (let d = (35 - acc); d < L; d += 35) { const f = d / L, x = P[i - 1][0] + dx * f, z = P[i - 1][1] + dz * f; side = -side; const nx = -dz / L * side, nz = dx / L * side; lampPts.push([x + nx * (wd / 2 + 1.2), z + nz * (wd / 2 + 1.2), hs[i] || 0, Math.atan2(-nx, -nz)]); } acc = (acc + L) % 35; } }
-      // trees along residential streets
-      if (t.highway === 'residential' && !isB) { let acc = 0; for (let i = 1; i < P.length; i++) { const dx = P[i][0] - P[i - 1][0], dz = P[i][1] - P[i - 1][1], L = Math.hypot(dx, dz); for (let d = 6; d < L; d += 14) { if (hash(w.id * 31 + i * 7 + d | 0) < .5) continue; const f = d / L, s = hash(w.id + d | 0) < .5 ? 1 : -1; treePts.push([P[i - 1][0] + dx * f - dz / L * s * (wd / 2 + 3.2), P[i - 1][1] + dz * f + dx / L * s * (wd / 2 + 3.2), .8 + hash(i + d | 0) * .5]); } } }
       continue;
     }
     if (t.railway === 'rail') { const g = ribbon(P, null, 3, 4, .03); if (g) railGeo.push(g); continue; }
@@ -392,23 +403,29 @@ async function buildTile(T, data, sat) {
       else if (t.name || t['name:en']) T.pois.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: h + 2.5, kind: POI_COL[t.amenity] ? t.amenity : t.shop ? 'shop' : 'building', name: t['name:en'] || t.name });
       continue;
     }
-    if (t.amenity && POI_COL[t.amenity] && (t.name || t['name:en'])) { let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); T.pois.push({ x: cx / ring.length, z: cz / ring.length, y: 8, kind: t.amenity, name: t['name:en'] || t.name }); }
-    const isWater = t.natural === 'water', isGreen = !isWater && (t.landuse || t.leisure || t.natural);
+    if (t.name || t['name:en']) { let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); T.pois.push({ x: cx / ring.length, z: cz / ring.length, y: 4, kind: poiKind(t), name: t['name:en'] || t.name }); }
+    const isWater = t.natural === 'water' || t.water || t.landuse === 'reservoir' || t.landuse === 'basin', isGreen = !isWater && (t.landuse || t.leisure || t.natural);
     try {
       if (isWater) waterGeo.push(flatPoly(ring, .02, 20));
       else if (isGreen) {
         grassGeo.push(flatPoly(ring, .015, 6));
-        const wooded = /forest|wood|orchard|park|garden|cemetery/.test(t.landuse || t.natural || t.leisure);
-        if (wooded) { let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); } const dens = /forest|wood/.test(t.landuse || t.natural) ? 90 : 260; const n = Math.min(400, ((x1 - x0) * (z1 - z0)) / dens); for (let i = 0; i < n; i++) { const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0); if (inPoly(x, z, ring)) treePts.push([x, z, .8 + rnd() * .7]); } }
+        const wooded = /^(forest|wood|orchard)$/.test(t.landuse || t.natural || '');
+        if (wooded) { let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); } const dens = /forest|wood/.test(t.landuse || t.natural) ? 70 : 140; const n = Math.min(400, ((x1 - x0) * (z1 - z0)) / dens); for (let i = 0; i < n; i++) { const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0); if (inPoly(x, z, ring)) treePts.push([x, z, .8 + rnd() * .7]); } }
       }
     } catch (e) { }
   }
   // nodes: trees, signals, POIs
   for (const e of els) {
-    if (e.type !== 'node') continue; const t = e.tags || {}, [x, z] = toW(e.lon, e.lat);
-    if (t.natural === 'tree') treePts.push([x, z, .9 + rnd() * .6]);
+    if (e.type !== 'node') continue; const t = e.tags || {}, [x, z] = toW(e.lon, e.lat); { const [ti, tj] = tileOf(x, z); if (ti !== T.i || tj !== T.j) continue; }
+    if (t.natural === 'tree') {
+      const txt = [t.species, t['species:en'], t.genus, t.taxon, t.name, t['name:en'], t['species:wikidata']].join(' ').toLowerCase();
+      if (/religiosa|peepal|pipal|pippal|bodhi|\bbo\b|bo tree|Q309305|ashwath|ashvattha/.test(txt)) { bigTrees.push([x, z]); T.pois.push({ x, z, y: 15, kind: 'tree', name: t['name:en'] || t.name || 'Peepal (Bo) tree' }); }
+      else if (/banyan|benghalensis/.test(txt)) { bigTrees.push([x, z]); T.pois.push({ x, z, y: 15, kind: 'tree', name: t['name:en'] || t.name || 'Banyan tree' }); }
+      else { treePts.push([x, z, .9 + rnd() * .6]); if (t.name || t['name:en']) T.pois.push({ x, z, y: 9, kind: 'tree', name: t['name:en'] || t.name }); }
+    }
+    else if (t.highway === 'street_lamp') lampPts.push([x, z, 0, 0]);
     else if (t.highway && SIGKIND[t.highway] || t.railway === 'level_crossing') { const kind = t.railway === 'level_crossing' ? 'level_crossing' : t.highway; T.signals.push({ id: e.id, kind, x, z, phase: e.id % 25, state: {} }); }
-    else { const k = t.amenity || (t.shop ? 'shop' : t.tourism === 'hotel' ? 'hotel' : null); const name = t['name:en'] || t.name; if (k && name) T.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
+    else { const name = t['name:en'] || t.name; const k = poiKind(t); if (name && k) T.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
   }
   if (first) loadMsg('Placing roads, buildings and trees…', .92); await sleep(0);
   const add = (geos, mat, opts = {}) => {
@@ -417,7 +434,7 @@ async function buildTile(T, data, sat) {
     for (const list of buckets.values()) { const g = list.length === 1 ? list[0] : mergeGeometries(list, false); if (!g) continue; g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.receiveShadow = opts.rs !== false; m.castShadow = !!opts.cs; T.group.add(m); if (list.length > 1) list.forEach(x => x.dispose()); }
   };
   TEX.grass.repeat.set(1, 1);
-  if (sat) { T.group.add(satMesh(sat, 0, -.3)); waterGeo.length = 0; grassGeo.length = 0; }
+  if (sat) { T.group.add(satMesh(sat, 0, -.3)); grassGeo.length = 0; }
   add(grassGeo, MAT.grass); add(waterGeo, MAT.water); add(sideGeo, MAT.side);
   const caps = []; for (const u of nodeUse.values()) if (u.n > 1) { const c = new THREE.CircleGeometry(u.w / 2 * 1.02, 20); c.rotateX(-Math.PI / 2); c.translate(u.p[0], u.y + .002, u.p[1]); caps.push(c); }
   add(caps, MAT.road_plain);
@@ -428,7 +445,7 @@ async function buildTile(T, data, sat) {
   for (const k in wallGeo) add(wallGeo[k], FACADE[k], { cs: true });
   add(roofGeo, MAT.roof, { cs: false });
   // trees
-  const tp = treePts.slice(0, S.gfx === 'high' ? 9000 : 3500);
+  const tp = treePts.slice(0, S.gfx === 'high' ? 12000 : 5000);
   if (tp.length) {
     const trunkG = new THREE.CylinderGeometry(.18, .26, 3, 6); trunkG.translate(0, 1.5, 0);
     const crownG = new THREE.IcosahedronGeometry(2.4, 1); crownG.scale(1, 1.15, 1); crownG.translate(0, 4.6, 0);
@@ -437,7 +454,15 @@ async function buildTile(T, data, sat) {
     tp.forEach((p, i) => { const s = p[2]; q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28); mm.compose(new THREE.Vector3(p[0], 0, p[1]), q, new THREE.Vector3(s, s, s)); ti.setMatrixAt(i, mm); ci.setMatrixAt(i, mm); c.setHSL(.22 + rnd() * .1, .45 + rnd() * .2, .22 + rnd() * .12); ci.setColorAt(i, c); });
     ti.castShadow = ci.castShadow = true; T.group.add(ti, ci);
   }
-  // street lamps
+  // big Peepal / Bo and Banyan trees
+  if (bigTrees.length) {
+    const trunkG = new THREE.CylinderGeometry(.7, 1.3, 7, 10); trunkG.translate(0, 3.5, 0);
+    const crownG = new THREE.IcosahedronGeometry(7, 2); crownG.scale(1.2, .75, 1.2); crownG.translate(0, 10, 0);
+    const ti = new THREE.InstancedMesh(trunkG, MAT.trunk, bigTrees.length), ci = new THREE.InstancedMesh(crownG, MAT.leaf, bigTrees.length); const mm = new THREE.Matrix4(), c = new THREE.Color(0x3f6b2a);
+    bigTrees.forEach((p, i) => { mm.makeTranslation(p[0], 0, p[1]); ti.setMatrixAt(i, mm); ci.setMatrixAt(i, mm); ci.setColorAt(i, c); }); ti.castShadow = ci.castShadow = true; T.group.add(ti, ci);
+    for (const p of bigTrees) { const plat = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.2, .6, 20), MAT.concrete); plat.position.set(p[0], .3, p[1]); T.group.add(plat); }
+  }
+  // street lamps (only where mapped)
   if (lampPts.length) {
     const lp = lampPts.slice(0, 2500);
     const poleG = new THREE.CylinderGeometry(.08, .12, 8, 6); poleG.translate(0, 4, 0);
@@ -496,7 +521,7 @@ function updateLabels() {
   for (const T of TILES.values()) if (T.labels) T.labels.visible = S.labels;
   if (!S.labels) return;
   const L = []; for (const T of TILES.values()) if (T.labels) for (const sp of T.labels.children) { const p = sp.userData.p; sp.userData.d = Math.hypot(p.x - S.pos.x, p.z - S.pos.z); sp.visible = false; if (sp.userData.d < (p.big ? 700 : 260)) L.push(sp); }
-  L.sort((a, b) => a.userData.d - b.userData.d).slice(0, 45).forEach(sp => sp.visible = true);
+  L.sort((a, b) => a.userData.d - b.userData.d).slice(0, 60).forEach(sp => sp.visible = true);
 }
 
 /* ================= TRAFFIC SIGNALS ================= */
