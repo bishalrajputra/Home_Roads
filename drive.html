@@ -33,6 +33,9 @@ button:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
 #stats b{font-size:26px;display:block;line-height:1.1}#stats small{opacity:.7}
 #tip{position:absolute;left:50%;top:36%;transform:translate(-50%,-50%);background:#0e1013ee;border-left:6px solid var(--yel);padding:10px 18px;border-radius:8px;font-size:17px;max-width:80vw;transition:opacity .4s;opacity:0;pointer-events:none}
 #tip.show{opacity:1}
+#netpill{position:absolute;left:50%;top:62px;transform:translateX(-50%);background:#0e1013d0;border-radius:20px;padding:5px 14px;font-size:13px;pointer-events:none}
+#netpill::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--yel);margin-right:8px;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.2}}
 #count{position:absolute;inset:0;display:grid;place-items:center;font-size:160px;color:var(--yel);text-shadow:0 8px 40px #000;pointer-events:none}
 #loader{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:radial-gradient(circle at 60% 30%,#24303c,#07090b 70%)}
 #loader .in{width:min(460px,90vw);text-align:center}
@@ -78,6 +81,7 @@ button:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
   <div id="street" class="sign">…</div>
   <div id="speedo"><div class="v sign" id="spd">0</div><div class="u">km/h · <span id="gear">D</span></div></div>
   <div id="tip"></div>
+  <div id="netpill" class="hidden">Loading nearby streets…</div>
   <div id="count" class="sign hidden"></div>
   <div id="touch"><div><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button></div><div><button data-k="down" aria-label="Brake">■</button><button data-k="up" aria-label="Accelerate">▲</button></div></div>
 </div>

@@ -11,7 +11,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 /* ================= CONFIG ================= */
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 const ROUTERS = { car: 'https://router.project-osrm.org/route/v1/driving/', bike: 'https://routing.openstreetmap.de/routed-bike/route/v1/driving/' };
-const AREA_R = 1100;
+const TILE = 700; // world is streamed in 700 m square tiles
 const VEH = {
   car: { max: 38, acc: 6.5, brk: 13, rev: 7, turn: 120, offroad: .35 },
   bike: { max: 10, acc: 2.6, brk: 6, rev: 1.5, turn: 160, offroad: .6 }
@@ -182,42 +182,46 @@ function buildMaterials() {
 }
 
 /* ================= DATA (OpenStreetMap via Overpass) ================= */
-async function fetchOverpass(q, onProgress) {
+let opChain = Promise.resolve(); // one request at a time (free servers allow only a few per user)
+function fetchOverpass(q, onProgress) { const run = opChain.then(() => fetchOverpassNow(q, onProgress)); opChain = run.catch(() => { }); return run; }
+async function fetchOverpassNow(q, onProgress) {
   let lastErr;
-  for (const url of OVERPASS) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const url = OVERPASS[attempt % OVERPASS.length];
     try {
       const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
       if (!r.ok) throw new Error('map data server busy (' + r.status + ')');
       const reader = r.body.getReader(); const chunks = []; let got = 0;
       for (; ;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; onProgress && onProgress(got); }
-      const all = new Uint8Array(got); let off = 0; for (const c of chunks) { all.set(c, off); off += c.length; } const txt = new TextDecoder().decode(all);
-      return JSON.parse(txt);
-    } catch (e) { lastErr = e; console.warn(url, e); }
+      const all = new Uint8Array(got); let off = 0; for (const c of chunks) { all.set(c, off); off += c.length; }
+      const j = JSON.parse(new TextDecoder().decode(all));
+      if (j.remark && /runtime error|timed out|rate_limited/i.test(j.remark) && !(j.elements && j.elements.length)) throw new Error('map data server busy');
+      return j;
+    } catch (e) { lastErr = e; console.warn(url, e); await sleep(attempt < 2 ? 800 : 3000 * attempt); }
   }
   throw lastErr;
 }
-function areaQuery(lat, lon, r) {
-  const a = `(around:${r},${lat},${lon})`, b = `(around:${Math.min(r, 900)},${lat},${lon})`;
-  return `[out:json][timeout:90][maxsize:300000000];(
+function tileQuery(so, we, no, ea) {
+  const a = `(${so},${we},${no},${ea})`;
+  return `[out:json][timeout:60][maxsize:200000000];(
 way["highway"]${a};way["building"]${a};
 way["landuse"~"^(grass|park|forest|meadow|recreation_ground|village_green|cemetery|farmland|orchard)$"]${a};
 way["leisure"~"^(park|garden|pitch|playground)$"]${a};way["natural"~"^(water|wood|grassland|scrub)$"]${a};
 way["waterway"~"^(river|canal|stream)$"]${a};way["railway"="rail"]${a};
-node["natural"="tree"]${b};node["highway"~"^(traffic_signals|stop|give_way|crossing)$"]${a};node["railway"="level_crossing"]${a};
-node["amenity"~"^(hospital|clinic|pharmacy|doctors|fuel|school|college|university|place_of_worship|restaurant|cafe|fast_food|bank|atm|police|hotel)$"]${b};
-node["shop"]${b};node["tourism"="hotel"]${b};way["amenity"~"^(hospital|school|place_of_worship|fuel)$"]${a};
+node["natural"="tree"]${a};node["highway"~"^(traffic_signals|stop|give_way|crossing)$"]${a};node["railway"="level_crossing"]${a};
+node["amenity"~"^(hospital|clinic|pharmacy|doctors|fuel|school|college|university|place_of_worship|restaurant|cafe|fast_food|bank|atm|police|hotel)$"]${a};
+node["shop"]${a};node["tourism"="hotel"]${a};
 );out body geom qt;`;
 }
-
 /* ================= SATELLITE GROUND (real photo of the place) ================= */
 const SAT = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
 const tileXY = (lon, lat, z) => { const n = 2 ** z; return [Math.floor((lon + 180) / 360 * n), Math.floor((1 - Math.log(Math.tan(lat * D2R) + 1 / Math.cos(lat * D2R)) / Math.PI) / 2 * n)]; };
 const tileLL = (x, y, z) => { const n = 2 ** z; return [x / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / D2R]; };
 const loadImg = url => new Promise(res => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
-async function satPlane(cLon, cLat, radius, z, maxTiles, onProg) {
-  const [cx, cy] = tileXY(cLon, cLat, z), mpt = 40075016 * Math.cos(cLat * D2R) / 2 ** z;
-  const r = Math.min(Math.ceil(radius / mpt), Math.floor(Math.sqrt(maxTiles) / 2));
-  const x0 = cx - r, x1 = cx + r, y0 = cy - r, y1 = cy + r;
+async function satPlane(cLon, cLat, radius, z, maxTiles, onProg, bbox) {
+  let x0, x1, y0, y1;
+  if (bbox) { [x0, y0] = tileXY(bbox[0], bbox[3], z); [x1, y1] = tileXY(bbox[2], bbox[1], z); }
+  else { const [cx, cy] = tileXY(cLon, cLat, z), mpt = 40075016 * Math.cos(cLat * D2R) / 2 ** z; const r = Math.min(Math.ceil(radius / mpt), Math.floor(Math.sqrt(maxTiles) / 2)); x0 = cx - r; x1 = cx + r; y0 = cy - r; y1 = cy + r; }
   const c = document.createElement('canvas'); c.width = (x1 - x0 + 1) * 256; c.height = (y1 - y0 + 1) * 256; const g = c.getContext('2d'); g.fillStyle = '#6b7060'; g.fillRect(0, 0, c.width, c.height);
   const jobs = []; for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) jobs.push([x, y]);
   let ok = 0, done = 0, idx = 0;
@@ -229,10 +233,10 @@ async function satPlane(cLon, cLat, radius, z, maxTiles, onProg) {
   const geo = new THREE.PlaneGeometry(ex - wx, sz - nz); geo.rotateX(-Math.PI / 2); geo.translate((wx + ex) / 2, 0, (nz + sz) / 2);
   return { geo, tex, cx: (wx + ex) / 2, cz: (nz + sz) / 2 };
 }
-let satBase = null, satDetail = null, satBusy = false;
+let satDetail = null, satBusy = false;
 function satMesh(p, y, off) { const m = new THREE.Mesh(p.geo, new THREE.MeshStandardMaterial({ map: p.tex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off })); m.position.y = y; m.receiveShadow = true; return m; }
 async function updateSatDetail(force) {
-  if (satBusy || !satBase || !S.photo) return; const c = satDetail && satDetail.userData;
+  if (satBusy || !S.photo) return; const c = satDetail && satDetail.userData;
   if (!force && c && Math.hypot(c.cx - S.pos.x, c.cz - S.pos.z) < 160) return;
   satBusy = true; const [lon, lat] = toLL(S.pos.x, S.pos.z); const o = O.slice();
   const p = await satPlane(lon, lat, 380, 18, 64); satBusy = false;
@@ -243,6 +247,7 @@ async function updateSatDetail(force) {
 
 /* ================= WORLD BUILDING ================= */
 let world = new THREE.Group(); scene.add(world);
+let ground = null;
 const W = { segs: [], grid: new Map(), bgrid: new Map(), graph: null, signals: [], pois: [], roadsByWay: [] };
 const GC = 40; const gkey = (x, z) => Math.floor(x / GC) + ',' + Math.floor(z / GC);
 function gridAdd(map, x0, z0, x1, z1, item) { for (let gx = Math.floor(Math.min(x0, x1) / GC); gx <= Math.floor(Math.max(x0, x1) / GC); gx++) for (let gz = Math.floor(Math.min(z0, z1) / GC); gz <= Math.floor(Math.max(z0, z1) / GC); gz++) { const k = gx + ',' + gz; let l = map.get(k); if (!l) map.set(k, l = []); l.push(item); } }
@@ -333,17 +338,17 @@ function bridgeHeights(pts, t) {
   return hs;
 }
 
-async function buildWorld(data, sat) {
-  world.removeFromParent(); disposeGroup(world); world = new THREE.Group(); scene.add(world);
-  W.segs = []; W.grid = new Map(); W.bgrid = new Map(); W.signals = []; W.pois = []; W.roadsByWay = [];
+async function buildTile(T, data, sat) {
+  const first = !S.running;
   const roadGeo = {}, sideGeo = [], bridgeGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], lampPts = [], hospitals = [];
   const els = data.elements; let done = 0; const nodeUse = new Map();
-  satDetail = null; satBase = null;
   const ways = els.filter(e => e.type === 'way' && e.geometry && e.geometry.length > 1);
   const pt = g => toW(g.lon, g.lat);
   for (const w of ways) {
     const t = w.tags || {}, P = w.geometry.map(pt);
-    if (++done % 400 === 0) { loadMsg(`Building the world… ${done}/${ways.length}`, .55 + .35 * done / ways.length); await sleep(0); }
+    if (++done % 400 === 0) { if (first) loadMsg(`Building the world… ${done}/${ways.length}`, .55 + .35 * done / ways.length); await sleep(0); }
+    if (wayOwner.has(w.id) && wayOwner.get(w.id) !== T.key && TILES.has(wayOwner.get(w.id))) continue;
+    wayOwner.set(w.id, T.key); T.owned.push(w.id);
     if (t.highway && ROAD[t.highway]) {
       if (t.tunnel && t.tunnel !== 'no') continue;
       if (t.area === 'yes') continue;
@@ -360,8 +365,8 @@ async function buildWorld(data, sat) {
       if (style !== 'dirt' && style !== 'paving' && w.nodes && w.nodes.length === P.length) w.nodes.forEach((id, i) => { const u = nodeUse.get(id); if (u) { u.n++; u.w = Math.max(u.w, wd); u.y = Math.max(u.y, hs[i] + y); } else nodeUse.set(id, { n: 1, w: wd, y: hs[i] + y, p: P[i] }); });
       const name = t['name:en'] || t.name || '', loc = t['name:en'] && t.name && t.name !== t['name:en'] ? t.name : '';
       const way = { id: w.id, t, P, hs, wd, name, loc, drive, oneway: t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.highway === 'motorway' ? 1 : t.oneway === '-1' ? -1 : 0, nodes: w.nodes || [], speed: { motorway: 25, trunk: 20, primary: 15, secondary: 13, tertiary: 12 }[t.highway] || 9 };
-      for (let i = 1; i < P.length; i++) { const s = { a: P[i - 1], b: P[i], w: wd, way, i }; W.segs.push(s); gridAdd(W.grid, P[i - 1][0], P[i - 1][1], P[i][0], P[i][1], s); }
-      if (drive) W.roadsByWay.push(way);
+      for (let i = 1; i < P.length; i++) { const s = { a: P[i - 1], b: P[i], w: wd, way, i }; T.segs.push(s); gridAdd(W.grid, P[i - 1][0], P[i - 1][1], P[i][0], P[i][1], s); }
+      if (drive) T.ways.push(way);
       // street lamps along bigger roads
       if (style === 'major' || style === 'hw') { let acc = 0, side = 1; for (let i = 1; i < P.length; i++) { const dx = P[i][0] - P[i - 1][0], dz = P[i][1] - P[i - 1][1], L = Math.hypot(dx, dz); for (let d = (35 - acc); d < L; d += 35) { const f = d / L, x = P[i - 1][0] + dx * f, z = P[i - 1][1] + dz * f; side = -side; const nx = -dz / L * side, nz = dx / L * side; lampPts.push([x + nx * (wd / 2 + 1.2), z + nz * (wd / 2 + 1.2), hs[i] || 0, Math.atan2(-nx, -nz)]); } acc = (acc + L) % 35; } }
       // trees along residential streets
@@ -382,12 +387,12 @@ async function buildWorld(data, sat) {
       (wallGeo[kind] = wallGeo[kind] || []).push(walls(ring, h, tint));
       try { roofGeo.push(flatPoly(ring, h, 8)); } catch (e) { }
       let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
-      const b = { ring, bb: [x0, z0, x1, z1], h }; gridAdd(W.bgrid, x0, z0, x1, z1, b);
+      const b = { ring, bb: [x0, z0, x1, z1], h }; gridAdd(W.bgrid, x0, z0, x1, z1, b); T.blds.push(b);
       if (kind === 'hosp' || t.amenity === 'hospital') hospitals.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, h, name: t['name:en'] || t.name || 'Hospital' });
-      else if (t.name || t['name:en']) W.pois.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: h + 2.5, kind: POI_COL[t.amenity] ? t.amenity : t.shop ? 'shop' : 'building', name: t['name:en'] || t.name });
+      else if (t.name || t['name:en']) T.pois.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: h + 2.5, kind: POI_COL[t.amenity] ? t.amenity : t.shop ? 'shop' : 'building', name: t['name:en'] || t.name });
       continue;
     }
-    if (t.amenity && POI_COL[t.amenity] && (t.name || t['name:en'])) { let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); W.pois.push({ x: cx / ring.length, z: cz / ring.length, y: 8, kind: t.amenity, name: t['name:en'] || t.name }); }
+    if (t.amenity && POI_COL[t.amenity] && (t.name || t['name:en'])) { let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); T.pois.push({ x: cx / ring.length, z: cz / ring.length, y: 8, kind: t.amenity, name: t['name:en'] || t.name }); }
     const isWater = t.natural === 'water', isGreen = !isWater && (t.landuse || t.leisure || t.natural);
     try {
       if (isWater) waterGeo.push(flatPoly(ring, .02, 20));
@@ -402,19 +407,17 @@ async function buildWorld(data, sat) {
   for (const e of els) {
     if (e.type !== 'node') continue; const t = e.tags || {}, [x, z] = toW(e.lon, e.lat);
     if (t.natural === 'tree') treePts.push([x, z, .9 + rnd() * .6]);
-    else if (t.highway && SIGKIND[t.highway] || t.railway === 'level_crossing') { const kind = t.railway === 'level_crossing' ? 'level_crossing' : t.highway; W.signals.push({ id: e.id, kind, x, z, phase: e.id % 25, state: {} }); }
-    else { const k = t.amenity || (t.shop ? 'shop' : t.tourism === 'hotel' ? 'hotel' : null); const name = t['name:en'] || t.name; if (k && name) W.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
+    else if (t.highway && SIGKIND[t.highway] || t.railway === 'level_crossing') { const kind = t.railway === 'level_crossing' ? 'level_crossing' : t.highway; T.signals.push({ id: e.id, kind, x, z, phase: e.id % 25, state: {} }); }
+    else { const k = t.amenity || (t.shop ? 'shop' : t.tourism === 'hotel' ? 'hotel' : null); const name = t['name:en'] || t.name; if (k && name) T.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
   }
-  loadMsg('Placing roads, buildings and trees…', .92); await sleep(0);
+  if (first) loadMsg('Placing roads, buildings and trees…', .92); await sleep(0);
   const add = (geos, mat, opts = {}) => {
     const buckets = new Map();
     for (const g of geos) { if (!g || !g.attributes.position.count) continue; const p = g.attributes.position; const key = Math.floor(p.getX(0) / 250) + ',' + Math.floor(p.getZ(0) / 250); let b = buckets.get(key); if (!b) buckets.set(key, b = []); b.push(g); }
-    for (const list of buckets.values()) { const g = list.length === 1 ? list[0] : mergeGeometries(list, false); if (!g) continue; g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.receiveShadow = opts.rs !== false; m.castShadow = !!opts.cs; world.add(m); if (list.length > 1) list.forEach(x => x.dispose()); }
+    for (const list of buckets.values()) { const g = list.length === 1 ? list[0] : mergeGeometries(list, false); if (!g) continue; g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.receiveShadow = opts.rs !== false; m.castShadow = !!opts.cs; T.group.add(m); if (list.length > 1) list.forEach(x => x.dispose()); }
   };
-  // ground
-  const gnd = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), MAT.ground); gnd.rotation.x = -Math.PI / 2; gnd.position.y = sat ? -.08 : 0; gnd.receiveShadow = true; TEX.ground.repeat.set(1000, 1000); world.add(gnd);
   TEX.grass.repeat.set(1, 1);
-  if (sat) { satBase = satMesh(sat, 0, -.3); world.add(satBase); waterGeo.length = 0; grassGeo.length = 0; }
+  if (sat) { T.group.add(satMesh(sat, 0, -.3)); waterGeo.length = 0; grassGeo.length = 0; }
   add(grassGeo, MAT.grass); add(waterGeo, MAT.water); add(sideGeo, MAT.side);
   const caps = []; for (const u of nodeUse.values()) if (u.n > 1) { const c = new THREE.CircleGeometry(u.w / 2 * 1.02, 20); c.rotateX(-Math.PI / 2); c.translate(u.p[0], u.y + .002, u.p[1]); caps.push(c); }
   add(caps, MAT.road_plain);
@@ -432,7 +435,7 @@ async function buildWorld(data, sat) {
     const ti = new THREE.InstancedMesh(trunkG, MAT.trunk, tp.length), ci = new THREE.InstancedMesh(crownG, MAT.leaf, tp.length);
     const mm = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
     tp.forEach((p, i) => { const s = p[2]; q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28); mm.compose(new THREE.Vector3(p[0], 0, p[1]), q, new THREE.Vector3(s, s, s)); ti.setMatrixAt(i, mm); ci.setMatrixAt(i, mm); c.setHSL(.22 + rnd() * .1, .45 + rnd() * .2, .22 + rnd() * .12); ci.setColorAt(i, c); });
-    ti.castShadow = ci.castShadow = true; world.add(ti, ci);
+    ti.castShadow = ci.castShadow = true; T.group.add(ti, ci);
   }
   // street lamps
   if (lampPts.length) {
@@ -444,15 +447,15 @@ async function buildWorld(data, sat) {
     const pi = new THREE.InstancedMesh(pm, MAT.pole, lp.length), hi = new THREE.InstancedMesh(headG, MAT.lamp, lp.length);
     const mm = new THREE.Matrix4(), q = new THREE.Quaternion();
     lp.forEach((p, i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p[3]); mm.compose(new THREE.Vector3(p[0], p[2], p[1]), q, new THREE.Vector3(1, 1, 1)); pi.setMatrixAt(i, mm); hi.setMatrixAt(i, mm); });
-    pi.castShadow = true; world.add(pi, hi);
+    pi.castShadow = true; T.group.add(pi, hi);
   }
   // pillars: never in the middle of a road below
   for (let i = pillarM.length - 1; i >= 0; i--) { const [x, z] = pillarM[i]; for (const s of gridNear(W.grid, x, z)) { if (s.way.hs.some(h => h > .5)) continue; if (segDist(x, z, s.a[0], s.a[1], s.b[0], s.b[1])[0] < s.w / 2 + 1.5) { pillarM.splice(i, 1); break; } } }
   // pillars
-  if (pillarM.length) { const pg = new THREE.CylinderGeometry(.9, 1.1, 1, 12); pg.translate(0, .5, 0); const im = new THREE.InstancedMesh(pg, MAT.concrete, pillarM.length); const mm = new THREE.Matrix4(); pillarM.forEach((p, i) => { mm.compose(new THREE.Vector3(p[0], 0, p[1]), new THREE.Quaternion(), new THREE.Vector3(1, p[2] - .6, 1)); im.setMatrixAt(i, mm); }); im.castShadow = true; world.add(im); }
+  if (pillarM.length) { const pg = new THREE.CylinderGeometry(.9, 1.1, 1, 12); pg.translate(0, .5, 0); const im = new THREE.InstancedMesh(pg, MAT.concrete, pillarM.length); const mm = new THREE.Matrix4(); pillarM.forEach((p, i) => { mm.compose(new THREE.Vector3(p[0], 0, p[1]), new THREE.Quaternion(), new THREE.Vector3(1, p[2] - .6, 1)); im.setMatrixAt(i, mm); }); im.castShadow = true; T.group.add(im); }
   // hospital crosses on roofs
-  for (const h of hospitals) { const cr = makeCross(); cr.position.set(h.x, h.h + 4, h.z); world.add(cr); W.pois.push({ x: h.x, z: h.z, y: h.h + 9, kind: 'hospital', name: h.name, big: true }); }
-  buildSignals(); buildLabels(); buildGraph();
+  for (const h of hospitals) { const cr = makeCross(); cr.position.set(h.x, h.h + 4, h.z); T.group.add(cr); T.pois.push({ x: h.x, z: h.z, y: h.h + 9, kind: 'hospital', name: h.name, big: true }); }
+  buildSignals(T); buildLabels(T);
 }
 function bridgeSide(P, hs, wd, s) {
   const pos = [], idx = [], nor = [], uv = [];
@@ -471,7 +474,7 @@ function inPoly(x, z, r) { let ins = false; for (let i = 0, j = r.length - 1; i 
 function disposeGroup(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map && o.material.map.userData.sat) { o.material.map.dispose(); o.material.dispose(); } }); }
 
 /* ================= LABELS (signboards) ================= */
-const labelCache = new Map(); let labelGroup = new THREE.Group();
+const labelCache = new Map();
 function labelTex(text, color) {
   const key = text + color; if (labelCache.has(key)) return labelCache.get(key);
   const c = document.createElement('canvas'), g = c.getContext('2d'); const F = '600 34px Inter, system-ui, sans-serif'; g.font = F;
@@ -481,29 +484,27 @@ function labelTex(text, color) {
   g.lineWidth = 5; g.strokeStyle = 'rgba(0,0,0,.6)'; g.textBaseline = 'middle'; g.strokeText(text, 46, 29, tw); g.fillStyle = '#fff'; g.fillText(text, 46, 29, tw);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const r = { t, a: c.width / c.height }; labelCache.set(key, r); return r;
 }
-function buildLabels() {
-  labelGroup = new THREE.Group(); world.add(labelGroup);
-  for (const p of W.pois) {
+function buildLabels(T) {
+  const labelGroup = T.labels = new THREE.Group(); T.group.add(labelGroup);
+  for (const p of T.pois) {
     const { t, a } = labelTex(p.name.slice(0, 40), POI_COL[p.kind] || '#ffd23f');
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, fog: false, sizeAttenuation: false })); const h = p.big ? .05 : .034;
     sp.scale.set(h * a, h, 1); sp.position.set(p.x, p.y, p.z); sp.userData.p = p; sp.visible = false; labelGroup.add(sp);
   }
 }
 function updateLabels() {
-  labelGroup.visible = S.labels;
+  for (const T of TILES.values()) if (T.labels) T.labels.visible = S.labels;
   if (!S.labels) return;
-  const L = []; for (const sp of labelGroup.children) { const p = sp.userData.p; sp.userData.d = Math.hypot(p.x - S.pos.x, p.z - S.pos.z); sp.visible = false; if (sp.userData.d < (p.big ? 700 : 260)) L.push(sp); }
+  const L = []; for (const T of TILES.values()) if (T.labels) for (const sp of T.labels.children) { const p = sp.userData.p; sp.userData.d = Math.hypot(p.x - S.pos.x, p.z - S.pos.z); sp.visible = false; if (sp.userData.d < (p.big ? 700 : 260)) L.push(sp); }
   L.sort((a, b) => a.userData.d - b.userData.d).slice(0, 45).forEach(sp => sp.visible = true);
 }
 
 /* ================= TRAFFIC SIGNALS ================= */
-let sigMeshes = [];
 const LC = { green: 0x2bd45a, yellow: 0xffc21a, red: 0xff2a1a };
 function lightFor(s, hdg, t) { const ns = Math.abs(Math.cos(hdg * D2R)) > .707; const c = ((t / 1000 + s.phase + (ns ? 0 : 12.5)) % 25); return c < 10 ? 'green' : c < 12.5 ? 'yellow' : 'red'; }
-function buildSignals() {
-  sigMeshes = [];
+function buildSignals(T) {
   const poleG = new THREE.CylinderGeometry(.09, .12, 4.2, 8); poleG.translate(0, 2.1, 0);
-  for (const s of W.signals) {
+  for (const s of T.signals) {
     const g = new THREE.Group(); let px = s.x, pz = s.z;
     const nr = nearestSeg(s.x, s.z);
     if (nr && nr.e < 3) { const sg = nr.s, dx = sg.b[0] - sg.a[0], dz = sg.b[1] - sg.a[1], L = Math.hypot(dx, dz) || 1, side = S.leftHand ? -1 : 1, off = sg.w / 2 + 1.3; px = nr.x - dz / L * off * side; pz = nr.z + dx / L * off * side; g.rotation.y = -hdgOf(dx, dz) * D2R; }
@@ -517,9 +518,9 @@ function buildSignals() {
       const p = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, 2.4, 6), MAT.pole); p.position.y = 1.2; g.add(p);
       const sh = s.kind === 'stop' ? new THREE.CylinderGeometry(.45, .45, .05, 8) : new THREE.CylinderGeometry(.5, .5, .05, 3);
       const sg = new THREE.Mesh(sh, new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: .15 })); sg.rotation.x = Math.PI / 2; sg.position.y = 2.5; g.add(sg);
-      if (s.kind === 'crossing') { const zebra = zebraMesh(); zebra.position.set(s.x, heightAt(s.x, s.z, 0) + .07, s.z); world.add(zebra); orientToRoad(zebra, s.x, s.z); }
+      if (s.kind === 'crossing') { const zebra = zebraMesh(); zebra.position.set(s.x, heightAt(s.x, s.z, 0) + .07, s.z); T.group.add(zebra); orientToRoad(zebra, s.x, s.z); }
     }
-    world.add(g); s.mesh = g;
+    T.group.add(g); s.mesh = g;
   }
 }
 function zebraMesh() { const c = cnv(128, 128, (g, w, h) => { g.clearRect(0, 0, w, h); g.fillStyle = 'rgba(245,245,240,.92)'; for (let x = 0; x < w; x += 32) g.fillRect(x + 4, 0, 18, h); }); c.wrapS = c.wrapT = THREE.ClampToEdgeWrapping; const m = new THREE.Mesh(new THREE.PlaneGeometry(8, 3.5), new THREE.MeshStandardMaterial({ map: c, transparent: true, roughness: .8, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })); m.rotation.x = -Math.PI / 2; m.receiveShadow = true; return m; }
@@ -664,9 +665,9 @@ function buildGraph() {
       if (w.oneway !== 1) nb.out.push({ e, dir: -1 });
     }
   }
-  for (const s of W.signals) if (s.kind === 'traffic_signals' || s.kind === 'stop') { let bn = null, bd = 14; for (const n of nodes.values()) { const d = Math.hypot(n.p[0] - s.x, n.p[1] - s.z); if (d < bd) { bd = d; bn = n; } } if (bn) bn.sig = s; }
+  const ng = new Map(); for (const n of nodes.values()) gridAdd(ng, n.p[0], n.p[1], n.p[0], n.p[1], n);
+  for (const s of W.signals) if (s.kind === 'traffic_signals' || s.kind === 'stop') { let bn = null, bd = 14; for (const n of gridNear(ng, s.x, s.z)) { const d = Math.hypot(n.p[0] - s.x, n.p[1] - s.z); if (d < bd) { bd = d; bn = n; } } if (bn) bn.sig = s; }
   W.graph = { nodes, edges };
-  AI.forEach(a => scene.remove(a.mesh)); AI.length = 0;
 }
 function spawnAI() {
   const g = W.graph; if (!g || !g.edges.length || S.noAI) return;
@@ -776,10 +777,8 @@ function physics(dt) {
   }
   S.pos.x = nx; S.pos.z = nz;
   const gh = heightAt(S.pos.x, S.pos.z, S.y); S.y += (gh - S.y) * Math.min(1, dt * 10);
-  const nr = nearestSeg(S.pos.x, S.pos.z), was = S.onRoad; S.onRoad = nr ? (nr.e < 3.5 || S.y > 1) : !W.segs.length;
+  const nr = nearestSeg(S.pos.x, S.pos.z), was = S.onRoad; S.onRoad = !tileReadyAt(S.pos.x, S.pos.z) || (nr ? (nr.e < 3.5 || S.y > 1) : false);
   if (!S.onRoad) { S.offT += dt; if (S.offT > 2.5 && !S.offWarned) { S.offWarned = true; tip('You left the road. Press R to get back on it.', 2200); } if (S.offT > 6) { S.offT = 2.6; S.sense = Math.max(0, S.sense - 1); } } else { S.offT = 0; S.offWarned = false; }
-  // area streaming: rebuild around you when you drive far
-  if (!S.route && !S.loading && Math.hypot(S.pos.x - S.areaC[0], S.pos.z - S.areaC[1]) > AREA_R * .7) { const [lon, lat] = toLL(S.pos.x, S.pos.z); loadArea(lat, lon, true); }
 }
 
 /* ================= CAMERA ================= */
@@ -831,7 +830,7 @@ const ARROW = m => { const d = (m && m.modifier) || ''; return d.includes('uturn
 let raceGroup = null;
 async function startRace(destLL, startLL) {
   const [slon, slat] = startLL || toLL(S.pos.x, S.pos.z);
-  if (!destLL) { for (let i = 0; i < 10; i++) { const b = Math.random() * 6.28, d = (S.veh === 'car' ? 650 : 450) + Math.random() * 300; const x = S.pos.x + Math.sin(b) * d, z = S.pos.z - Math.cos(b) * d; if (Math.hypot(x - S.areaC[0], z - S.areaC[1]) < AREA_R - 100) { destLL = toLL(x, z); break; } } }
+  if (!destLL) { for (let i = 0; i < 10; i++) { const b = Math.random() * 6.28, d = (S.veh === 'car' ? 650 : 450) + Math.random() * 300; const x = S.pos.x + Math.sin(b) * d, z = S.pos.z - Math.cos(b) * d; { destLL = toLL(x, z); break; } } }
   if (!destLL) { tip('Drive a little closer to the middle of the area, then try again.'); return; }
   tip('Planning a route on real roads…', 4000);
   const path = `${slon},${slat};${destLL[0]},${destLL[1]}?overview=full&geometries=geojson&steps=true`; let j;
@@ -847,6 +846,7 @@ async function startRace(destLL, startLL) {
   S.route = { pts, steps, cps, cpIdx: 0, stepIdx: 1, len: r.distance, key: S.veh + '|' + k(startC) + '|' + k(endC), startLL: startC, destLL: endC, t: 0, going: false, rec: [], lastRec: 0, offT: 0, said: {} };
   S.route.ghost = store.get('ghost:' + S.route.key, null);
   // place player at start
+  await waitTile(pts[0][0], pts[0][1], 20000);
   S.pos.set(pts[0][0], 0, pts[0][1]); const nx = pts.find(p => Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) > 6) || pts[pts.length - 1]; S.heading = hdgOf(nx[0] - pts[0][0], nx[1] - pts[0][1]); S.speed = 0; S.y = heightAt(S.pos.x, S.pos.z, 0);
   // visuals: arrows on the road + checkpoint gates
   raceGroup = new THREE.Group(); scene.add(raceGroup);
@@ -893,30 +893,80 @@ function finishRace() {
   $('fSense').textContent = `Road sense: ${S.sense}/100`; $('finish').classList.remove('hidden'); $('sharebox').classList.add('hidden'); say(nb ? 'New best time!' : 'Finished!'); r.lastResult = r.t;
 }
 
-/* ================= LOADING ================= */
-async function loadArea(lat, lon, keepPlayer) {
+/* ================= TILE STREAMING ================= */
+const TILES = new Map(), wayOwner = new Map(); let tileBusy = false;
+const tileOf = (x, z) => [Math.floor((x + TILE / 2) / TILE), Math.floor((z + TILE / 2) / TILE)];
+function tileReadyAt(x, z) { const [i, j] = tileOf(x, z), T = TILES.get(i + ',' + j); return !!(T && T.state === 'ready'); }
+function rebuildAggregates(regrid) {
+  W.segs = []; W.signals = []; W.pois = []; W.roadsByWay = [];
+  if (regrid) { W.grid = new Map(); W.bgrid = new Map(); }
+  for (const T of TILES.values()) {
+    if (T.state !== 'ready') continue;
+    for (const sg of T.segs) { W.segs.push(sg); if (regrid) gridAdd(W.grid, sg.a[0], sg.a[1], sg.b[0], sg.b[1], sg); }
+    if (regrid) for (const b of T.blds) gridAdd(W.bgrid, b.bb[0], b.bb[1], b.bb[2], b.bb[3], b);
+    W.signals.push(...T.signals); W.pois.push(...T.pois); W.roadsByWay.push(...T.ways);
+  }
+  buildGraph();
+}
+async function loadTile(i, j, first) {
+  const key = i + ',' + j; if (TILES.has(key)) return TILES.get(key);
+  const T = { key, i, j, state: 'loading', group: new THREE.Group(), segs: [], blds: [], signals: [], pois: [], ways: [], owned: [], tries: 0 };
+  TILES.set(key, T);
+  const x0 = i * TILE - TILE / 2, z0 = j * TILE - TILE / 2, [we, no] = toLL(x0, z0), [ea, so] = toLL(x0 + TILE, z0 + TILE);
+  try {
+    const data = await fetchOverpass(tileQuery(so.toFixed(6), we.toFixed(6), no.toFixed(6), ea.toFixed(6)), first ? n => loadMsg(`Downloading real streets and buildings… ${(n / 1048576).toFixed(1)} MB`, Math.min(.5, .05 + n / 8e6)) : null);
+    if (!TILES.has(key)) return T; // unloaded meanwhile
+    let sat = null;
+    if (S.photo) { if (first) loadMsg('Downloading the real satellite photo…', .5); sat = await satPlane(0, 0, 0, 17, 0, first ? f => loadMsg('Downloading the real satellite photo… ' + Math.round(f * 100) + '%', .5 + f * .05) : null, [we, so, ea, no]); }
+    if (!TILES.has(key)) return T;
+    if (first) loadMsg('Building the world…', .55);
+    await buildTile(T, data, sat);
+    world.add(T.group); T.state = 'ready';
+    rebuildAggregates(false);
+  } catch (e) { console.warn('tile', key, e); T.state = 'failed'; T.failedAt = performance.now(); T.err = e; }
+  return T;
+}
+function unloadTile(T) {
+  world.remove(T.group); disposeGroup(T.group); TILES.delete(T.key);
+  for (const id of T.owned) if (wayOwner.get(id) === T.key) wayOwner.delete(id);
+}
+let streamT = 0;
+async function streamTiles(dt) {
+  if ((streamT += dt) < .5 || tileBusy) return; streamT = 0;
+  const [pi, pj] = tileOf(S.pos.x, S.pos.z);
+  // drop far tiles
+  let dropped = false; for (const T of [...TILES.values()]) if (T.state !== 'loading' && Math.max(Math.abs(T.i - pi), Math.abs(T.j - pj)) > 2) { unloadTile(T); dropped = true; }
+  if (dropped) rebuildAggregates(true);
+  // tiles we want: 3x3 around the player, plus one further ahead when moving fast
+  const want = []; for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) want.push([pi + di, pj + dj]);
+  if (Math.abs(S.speed) > 12) { const fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R); const [ai, aj] = tileOf(S.pos.x + fx * TILE * 1.6, S.pos.z + fz * TILE * 1.6); want.push([ai, aj]); }
+  const now = performance.now();
+  const todo = want.filter(([i, j]) => { const T = TILES.get(i + ',' + j); if (!T) return true; if (T.state === 'failed' && now - T.failedAt > 15000) { TILES.delete(T.key); return true; } return false; })
+    .map(([i, j]) => [i, j, Math.hypot(i * TILE - S.pos.x, j * TILE - S.pos.z)]).sort((a, b) => a[2] - b[2]);
+  const busy = [...TILES.values()].some(T => T.state === 'loading') || todo.length;
+  $('netpill').classList.toggle('hidden', !busy); $('netpill').textContent = [...TILES.values()].some(T => T.state === 'failed') ? 'Map server busy, retrying…' : 'Loading nearby streets…';
+  if (!todo.length) return;
+  tileBusy = true; try { await loadTile(todo[0][0], todo[0][1], false); } finally { tileBusy = false; }
+}
+async function loadArea(lat, lon) {
   S.loading = true; S.running = false; $('loader').style.display = ''; $('lerr').textContent = ''; $('lback').classList.add('hidden');
-  const keepLL = keepPlayer ? toLL(S.pos.x, S.pos.z) : null, keepY = S.y;
-  O = [lon, lat]; S.areaC = [0, 0];
+  for (const T of [...TILES.values()]) unloadTile(T); rebuildAggregates(true);
+  O = [lon, lat];
   S.leftHand = LEFT.some(b => lon >= b[0] && lon <= b[2] && lat >= b[1] && lat <= b[3]);
   loadMsg('Downloading real streets and buildings…', .05);
-  let data;
-  try { data = await fetchOverpass(areaQuery(lat, lon, AREA_R), n => loadMsg(`Downloading real streets and buildings… ${(n / 1048576).toFixed(1)} MB`, Math.min(.5, .05 + n / 25e6))); }
-  catch (e) { $('lerr').textContent = 'Could not download the map data (' + (e.message || e) + '). The free map server may be busy. Please try again in a minute.'; $('lback').classList.remove('hidden'); $('lback').textContent = 'Try again'; $('lback').onclick = () => loadArea(lat, lon, keepPlayer); S.loading = false; return; }
-  let sat = null;
-  if (S.photo) { loadMsg('Downloading the real satellite photo of this place…', .5); sat = await satPlane(lon, lat, AREA_R + 100, 17, 144, f => loadMsg('Downloading the real satellite photo of this place… ' + Math.round(f * 100) + '%', .5 + f * .05)); }
-  loadMsg('Building the world…', .55); await sleep(30);
-  await buildWorld(data, sat);
-  if (keepLL) { const [x, z] = toW(keepLL[0], keepLL[1]); S.pos.set(x, 0, z); S.y = keepY; } else { S.pos.set(0, 0, 0); snapToRoad(); }
+  const T = await loadTile(0, 0, true);
+  if (T.state !== 'ready') { TILES.delete('0,0'); $('lerr').textContent = 'Could not download the map data (' + ((T.err && T.err.message) || 'server busy') + '). The free map server may be busy. Please try again in a minute.'; $('lback').classList.remove('hidden'); $('lback').textContent = 'Try again'; $('lback').onclick = () => loadArea(lat, lon); S.loading = false; return; }
+  S.pos.set(0, 0, 0); snapToRoad();
   if (!W.segs.length) { $('lerr').textContent = 'No roads found here. Try a town, village or city.'; $('lback').classList.remove('hidden'); $('lback').textContent = 'Back to the globe'; $('lback').onclick = () => location.href = 'index.html'; S.loading = false; return; }
   camPos.set(S.pos.x, S.y + 30, S.pos.z + 30);
   applyTime(); applyGfx(); spawnAI(); updateSatDetail(true);
   loadMsg('Ready!', 1); await sleep(150);
   $('loader').style.display = 'none'; $('hud').classList.remove('hidden');
   S.loading = false; S.running = true;
-  if (S.leftHand && !keepPlayer) tip('Here traffic drives on the LEFT side of the road.', 4000);
+  if (S.leftHand) tip('Here traffic drives on the LEFT side of the road.', 4000);
   store.set('last', { lat, lon });
 }
+async function waitTile(x, z, ms) { const t0 = performance.now(); while (!tileReadyAt(x, z) && performance.now() - t0 < ms) await sleep(200); }
 
 /* ================= MAIN LOOP ================= */
 let last = performance.now(), pedal = 0;
@@ -932,6 +982,7 @@ function frame(now) {
   ud.front.forEach(w => w.rotation.y = -S.steer * .45);
   if (S.veh === 'car') { player.rotation.z = S.steer * Math.min(1, Math.abs(S.speed) / 20) * .04; ud.tl.emissiveIntensity = S.keys.down ? 4 : (S.time === 'day' ? .6 : 2); }
   else { pedal += (S.keys.up ? Math.max(4, S.speed * 2.2) : Math.abs(S.speed) * 1.2) * dt; animateBike(player, pedal); player.rotation.z = -S.steer * Math.min(1, Math.abs(S.speed) / 6) * .22; }
+  ground.position.x = Math.round(S.pos.x / 800) * 800; ground.position.z = Math.round(S.pos.z / 800) * 800; streamTiles(dt);
   updateCamera(dt); hud(dt); drawMini(); if ((S.satT = (S.satT || 0) + dt) > 2) { S.satT = 0; updateSatDetail(); }
   if (engG) { engG.gain.setTargetAtTime(soundOn && S.veh === 'car' ? .045 : 0, AC.currentTime, .1); eng.frequency.setTargetAtTime(48 + Math.abs(S.speed) * 5 + (S.keys.up ? 18 : 0), AC.currentTime, .08); }
   if (S.gfx === 'high') composer.render(); else renderer.render(scene, camera);
@@ -944,7 +995,7 @@ $('vBike').onclick = () => { S.veh = 'bike'; store.set('veh', 'bike'); makePlaye
 $('bRace').onclick = () => startRace(); $('bFree').onclick = endRace;
 $('bCam').onclick = () => { S.cam = S.cam === 'chase' ? 'far' : S.cam === 'far' ? 'hood' : 'chase'; tip({ chase: 'Chase camera', far: 'High camera: see more of the area', hood: 'Driver view' }[S.cam], 1300); };
 $('bTime').onclick = () => { S.time = S.time === 'day' ? 'sunset' : S.time === 'sunset' ? 'night' : 'day'; store.set('time', S.time); applyTime(); };
-$('bPhoto').onclick = () => { S.photo = !S.photo; store.set('photo', S.photo); $('bPhoto').classList.toggle('on', S.photo); const [lon, lat] = toLL(S.pos.x, S.pos.z); if (!S.route) loadArea(lat, lon, true); };
+$('bPhoto').onclick = () => { S.photo = !S.photo; store.set('photo', S.photo); $('bPhoto').classList.toggle('on', S.photo); for (const T of [...TILES.values()]) if (T.state === 'ready') unloadTile(T); rebuildAggregates(true); if (!S.photo && satDetail) { world.remove(satDetail); satDetail = null; } else updateSatDetail(true); };
 $('bPhoto').classList.toggle('on', S.photo);
 $('bLabels').onclick = () => { S.labels = !S.labels; $('bLabels').classList.toggle('on', S.labels); updateLabels(); };
 $('bGfx').onclick = () => { S.gfx = S.gfx === 'high' ? 'low' : 'high'; store.set('gfx', S.gfx); applyGfx(); tip(S.gfx === 'high' ? 'High graphics: shadows, glow, more traffic' : 'Fast graphics: smoother on slower devices', 2000); };
@@ -955,8 +1006,8 @@ $('fFree').onclick = endRace;
 $('fShare').onclick = () => { const r = S.route, u = location.href.split('#')[0] + `#race=${r.startLL.map(n => n.toFixed(5))},${r.destLL.map(n => n.toFixed(5))},${S.veh},${r.lastResult.toFixed(1)}`; $('shareurl').value = u; $('sharebox').classList.remove('hidden'); $('shareurl').select(); try { navigator.clipboard.writeText(u).then(() => tip('Link copied!'), () => { }); } catch (e) { } };
 
 /* ================= START ================= */
-buildMaterials(); bridgeMatSide(); makePlayer(); resize(); applyTime(); applyGfx(); requestAnimationFrame(frame);
-window.__HR = { S, W, AI, scene, loadArea };
+buildMaterials(); bridgeMatSide(); TEX.ground.repeat.set(1000, 1000); ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), MAT.ground); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; scene.add(ground); makePlayer(); resize(); applyTime(); applyGfx(); requestAnimationFrame(frame);
+window.__HR = { S, W, AI, scene, loadArea, TILES };
 (async () => {
   const h = location.hash; let m;
   if ((m = h.match(/^#race=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),(car|bike)(?:,([\d.]+))?/))) {
