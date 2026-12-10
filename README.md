@@ -40,6 +40,18 @@ A web game where you search any place on Earth and drive a car or ride a cycle o
 - **Challenge a friend**: after a race, copy a link. Your friend races the exact same route and sees your time to beat.
 - **Mini-map** that turns with you.
 
+## Fly mode (`fly.html`)
+
+Pick **Fly** on the menu (or **Fly here** while driving) to fly over the real Earth:
+
+- **Fighter jet**: fast, with an afterburner (Space).
+- **Plane**: a big passenger plane with slow, gentle turns.
+- **Helicopter**: hover, go up and down, and land anywhere flat.
+
+The ground is the real satellite photo on a 3D globe, with real hills (AWS Terrain Tiles), real 3D buildings and place names (OpenStreetMap through OpenFreeMap). If you hit the ground or a building, you see a slow-motion crash. No key is needed.
+
+Keys: W S or arrows to move the nose, A D to bank and turn, Shift and Ctrl for power (for the helicopter, up and down), C for the camera, and R to restart. On phones, use the stick on the screen and the power slider.
+
 ## Google Earth mode (`earth.html`): the real Google 3D world
 
 `earth.html` drives inside **Google Photorealistic 3D Tiles**, the same 3D photo-mesh Google Earth uses: the real homes, bridges, hospitals, shops, trees and hills. It streams in as you drive, so you can roam 10 to 20 km and more. You drive on the real ground (up ramps, over bridges, up hills) and bump into real buildings when you leave the road.

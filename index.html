@@ -78,7 +78,7 @@ input{font:16px Inter,sans-serif;padding:11px 14px;border-radius:10px;border:2px
 .card h3{margin:0 0 8px;font:800 18px "Barlow Condensed",Inter,sans-serif;letter-spacing:.5px;color:#cfd6df}
 .card:nth-child(2){animation-delay:.08s}.card:nth-child(3){animation-delay:.16s}.card:nth-child(4){animation-delay:.24s}.card:nth-child(5){animation-delay:.32s}
 @keyframes card{from{opacity:0;transform:rotateY(40deg) translateX(-60px)}}
-.vehs{display:grid;grid-template-columns:1fr 1fr;gap:10px;perspective:600px}
+.vehs{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;perspective:600px}
 .veh{height:96px;border-radius:14px;background:#ffffff0d;border:2px solid #ffffff1a;display:grid;place-items:center;gap:2px;transition:transform .3s,border-color .3s,background .3s;padding:6px}
 .veh svg{width:70px;height:44px}.veh:hover{transform:rotateY(14deg) translateZ(12px)}
 .veh.on{border-color:var(--yel);background:#ffd23f1f;color:#fff}
@@ -172,6 +172,7 @@ kbd{background:#2a3038;border-radius:4px;padding:1px 6px;font:12px Inter}
       <div class="vehs">
         <button id="eCar" class="veh"><svg viewBox="0 0 120 56"><path d="M6 40 L10 28 Q14 22 26 21 L44 20 Q54 8 70 8 L86 9 Q96 12 104 22 L112 26 Q116 30 115 40 Z" fill="#e8251a" stroke="#111" stroke-width="2"/><path d="M50 21 Q58 12 70 12 L84 13 Q92 15 98 22 Z" fill="#9fd3ff"/><circle cx="32" cy="42" r="9" fill="#111"/><circle cx="92" cy="42" r="9" fill="#111"/></svg>Car</button>
         <button id="eBike" class="veh"><svg viewBox="0 0 120 56"><circle cx="28" cy="38" r="15" fill="none" stroke="#ddd" stroke-width="4"/><circle cx="92" cy="38" r="15" fill="none" stroke="#ddd" stroke-width="4"/><path d="M28 38 L52 38 L72 18 L92 38 M52 38 L44 18 M40 18 L50 18 M72 18 L70 10 L80 10" stroke="#1e88e5" stroke-width="5" fill="none" stroke-linecap="round"/></svg>Cycle</button>
+        <button id="eFly" class="veh"><svg viewBox="0 0 120 56"><path d="M60 4 L66 22 L112 34 L112 40 L66 34 L64 46 L76 52 L76 55 L60 51 L44 55 L44 52 L56 46 L54 34 L8 40 L8 34 L54 22 Z" fill="#9aa6b2" stroke="#111" stroke-width="2"/><circle cx="60" cy="18" r="3" fill="#1b2a3a"/></svg>Fly</button>
       </div>
     </section>
     <section class="card playcard">
@@ -313,7 +314,7 @@ function explore(){
 }
 function exploreStatus(){if(!exploring)return;$('mstatus').textContent=map.getZoom()<12?'Spin the Earth on the right and zoom in to any place, or search above':'Ready! Press PLAY HERE to drive in 3D where the yellow circle is on the globe'}
 map.on('moveend',exploreStatus);
-function drive3d(p){location.href='drive.html#p='+p[1].toFixed(6)+','+p[0].toFixed(6)+','+S.veh}
+function drive3d(p){location.href=(S.fly?'fly.html':'drive.html')+'#p='+p[1].toFixed(6)+','+p[0].toFixed(6)+','+(S.fly?'jet':S.veh)}
 function playHere(){
   if(map.getZoom()<12){map.flyTo({center:map.getCenter(),zoom:16,duration:2500});$('mstatus').textContent='Zooming in… press Play here again when you see your streets';return}
   const c=map.getCenter();drive3d([c.lng,c.lat]);
@@ -615,7 +616,8 @@ setInterval(()=>{if(S.running)store.set('last',{p:S.pos,name:store.get('lastName
 
 /* ============ BUTTONS ============ */
 $('vCar').onclick=()=>{S.veh='car';store.set('veh','car');drawPlayer();if(S.route)tip('Vehicle changes apply to the next race.')};
-$('eCar').onclick=()=>$('vCar').onclick();$('eBike').onclick=()=>$('vBike').onclick();
+$('eCar').onclick=()=>{S.fly=false;$('vCar').onclick()};$('eBike').onclick=()=>{S.fly=false;$('vBike').onclick()};
+$('eFly').onclick=()=>{S.fly=true;['eCar','eBike'].forEach(i=>$(i).classList.remove('on'));$('eFly').classList.add('on');$('mstatus').textContent='Fly mode: fighter jet, plane or helicopter. Press PLAY HERE to take off over the yellow circle.'};
 $('vBike').onclick=()=>{S.veh='bike';store.set('veh','bike');drawPlayer();if(S.route)tip('Vehicle changes apply to the next race.')};
 $('bRace').onclick=()=>{endRace();startRace()};
 $('bFree').onclick=endRace;

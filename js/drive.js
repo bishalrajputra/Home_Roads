@@ -1110,6 +1110,7 @@ function frame(now) {
 
 /* ================= BUTTONS ================= */
 $('bWorld').onclick = () => { location.href = 'index.html'; };
+$('bFly').onclick = () => { const [lon, lat] = toLL(S.pos.x, S.pos.z); location.href = `fly.html#p=${lat.toFixed(6)},${lon.toFixed(6)},jet`; };
 $('vCar').onclick = () => { S.veh = 'car'; store.set('veh', 'car'); makePlayer(); if (S.route) tip('Vehicle changes apply to the next race.'); };
 $('vBike').onclick = () => { S.veh = 'bike'; store.set('veh', 'bike'); makePlayer(); if (S.route) tip('Vehicle changes apply to the next race.'); };
 const nextMini = () => setMini(MINI_MODES[(MINI_MODES.indexOf(S.mini) + 1) % MINI_MODES.length]); $('mini').onclick = nextMini; $('miniMode').onclick = nextMini; setMini(S.mini);
