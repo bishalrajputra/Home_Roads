@@ -270,11 +270,12 @@ function explore(){
   map.easeTo({pitch:0,bearing:0,padding:{top:0,bottom:0,left:0,right:0},zoom:Math.min(map.getZoom(),15),duration:800});
   exploreStatus();
 }
-function exploreStatus(){if(!exploring)return;$('mstatus').textContent=map.getZoom()<12?'Spin the Earth and zoom in to any place, or search above':'Ready! Press Play here to drive where the yellow circle is'}
+function exploreStatus(){if(!exploring)return;$('mstatus').textContent=map.getZoom()<12?'Spin the Earth and zoom in to any place, or search above':'Ready! Press Play here to drive in 3D where the yellow circle is'}
 map.on('moveend',exploreStatus);
+function drive3d(p){location.href='drive.html#p='+p[1].toFixed(6)+','+p[0].toFixed(6)+','+S.veh}
 function playHere(){
   if(map.getZoom()<12){map.flyTo({center:map.getCenter(),zoom:16,duration:2500});$('mstatus').textContent='Zooming in… press Play here again when you see your streets';return}
-  const c=map.getCenter();goTo([c.lng,c.lat],null);
+  const c=map.getCenter();drive3d([c.lng,c.lat]);
 }
 
 /* ============ PLAYER SPRITE ============ */
@@ -565,7 +566,7 @@ $('ePlay').onclick=playHere;$('bWorld').onclick=explore;
 $('searchbox').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim();if(q)search(q,$('results'),goTo);$('q').blur()};
 $('picks').innerHTML=PICKS.map((p,i)=>`<button data-i="${i}">${esc(p[0])}</button>`).join('');
 $('picks').querySelectorAll('button').forEach(b=>b.onclick=()=>{const p=PICKS[+b.dataset.i];flyToPlace([p[2],p[1]],p[0])});
-const last0=store.get('last',null);if(last0){const b=document.createElement('button');b.className='pri';b.textContent='Continue: '+last0.name.split(',')[0];b.onclick=()=>startAt(last0.p,last0.name);$('picks').prepend(b)}
+const last0=store.get('last',null);if(last0){const b=document.createElement('button');b.className='pri';b.textContent='Continue: '+last0.name.split(',')[0];b.onclick=()=>drive3d(last0.p);$('picks').prepend(b)}
 $('mGeo').onclick=()=>{if(!navigator.geolocation){$('mstatus').textContent='Location is not available in this browser.';return}
   $('mstatus').textContent='Asking for your location…';
   navigator.geolocation.getCurrentPosition(p=>flyToPlace([p.coords.longitude,p.coords.latitude],'your area'),()=>{$('mstatus').textContent='Location was blocked. Type your area in the search box instead.'},{timeout:10000})};
@@ -605,7 +606,7 @@ function handleHash(){
   $('mstatus').textContent='';
   const msg=document.createElement('p');msg.innerHTML=`<b>You were challenged!</b> A friend raced this ${m[5]==='car'?'car':'cycle'} route`+(m[6]?` in <b>${fmtT(+m[6])}</b>. Can you beat it?`:'.');
   const b=document.createElement('button');b.className='pri';b.textContent='Accept challenge';
-  b.onclick=()=>{goTo(st,'the challenge route');setTimeout(()=>startRace(de,st),1500)};
+  b.onclick=()=>{location.href='drive.html'+location.hash};
   $('picks').before(msg);$('picks').prepend(b);
 }
 drawPlayer();requestAnimationFrame(loop);

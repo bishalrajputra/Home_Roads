@@ -1,5 +1,7 @@
 # Home Roads: drive and race your real streets
 
+**New: 3D game view (`drive.html`).** Press **Play here** on the globe and the real streets around that spot are rebuilt as a 3D game world: textured roads with lane markings, sidewalks, bridges with pillars, buildings with windows (hospitals get red crosses), parks, rivers, trees, street lamps, traffic lights and STOP signs. You get a detailed car or a cyclist, AI traffic that follows the real roads, keeps its lane (left or right side by country) and stops at red lights, day / sunset / night, shadows, reflections and glow. Keys: `N` time of day, `C` camera, `L` labels.
+
 Two versions:
 - `index.html`: **the main game. No key, no sign-up, nothing to type.** It opens on a spinning 3D Earth with satellite photos. Spin and zoom to any place, or type a country, city, village or street, then press **Play here**.
 - `earth.html`: optional Google photo-real 3D mode. Only the game owner adds a key once inside the file (`OWNER_KEY` at the top of the script); players never see a key box.

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Home Roads: Drive</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--yel:#ffd23f;--grn:#0b6e3d;--red:#e8251a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0d10;color:#fff;font:15px/1.45 Inter,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+canvas#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+.sign{font-family:"Barlow Condensed",Inter,sans-serif;font-weight:800;letter-spacing:.3px}
+button{font:600 14px Inter,system-ui,sans-serif;border:0;border-radius:10px;padding:9px 13px;min-height:40px;cursor:pointer;background:transparent;color:#fff}
+button:hover{background:#ffffff1a}button.on,button.pri{background:var(--yel);color:#111}
+button:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+.hidden{display:none!important}
+#hud{position:absolute;inset:0;pointer-events:none;z-index:4}#hud>*{pointer-events:auto}
+#top{position:absolute;left:10px;right:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap}
+.grp{display:flex;gap:2px;background:#0e1013c8;padding:3px;border-radius:12px;backdrop-filter:blur(6px)}
+#guide{position:absolute;top:70px;left:50%;transform:translateX(-50%);background:var(--grn);border:3px solid #fff;border-radius:10px;padding:6px 18px;text-align:center;min-width:240px;box-shadow:0 6px 20px #0008}
+#guide .d{font-size:34px;line-height:1}#guide .t{font-size:22px;line-height:1.1}
+#warn{position:absolute;top:170px;right:14px;width:118px;height:118px;display:grid;place-items:center;text-align:center}
+#warn::before{content:"";position:absolute;inset:14px;background:var(--yel);border:3px solid #111;transform:rotate(45deg);border-radius:8px}
+#warn span{position:relative;color:#111;font-size:17px;line-height:1.05;max-width:76px}
+#warn i{display:block;width:16px;height:16px;border-radius:50%;margin:0 auto 3px;border:2px solid #111}
+#speedo{position:absolute;right:16px;bottom:18px;text-align:right;text-shadow:0 2px 10px #000}
+#speedo .v{font-size:76px;line-height:.9}#speedo .u{font-size:14px;opacity:.85}
+#street{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:#0e1013c8;border-radius:10px;padding:6px 16px;font-size:22px;white-space:nowrap;max-width:54vw;overflow:hidden;text-overflow:ellipsis}
+#street.off{background:#7a1d14d0}
+#mini{position:absolute;left:14px;bottom:18px;width:170px;height:170px;border-radius:50%;background:#0e1013c8;border:3px solid #ffffff40}
+#stats{position:absolute;left:14px;top:70px;background:#0e1013c8;border-radius:12px;padding:8px 14px;min-width:140px}
+#stats b{font-size:26px;display:block;line-height:1.1}#stats small{opacity:.7}
+#tip{position:absolute;left:50%;top:36%;transform:translate(-50%,-50%);background:#0e1013ee;border-left:6px solid var(--yel);padding:10px 18px;border-radius:8px;font-size:17px;max-width:80vw;transition:opacity .4s;opacity:0;pointer-events:none}
+#tip.show{opacity:1}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:160px;color:var(--yel);text-shadow:0 8px 40px #000;pointer-events:none}
+#loader{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:radial-gradient(circle at 60% 30%,#24303c,#07090b 70%)}
+#loader .in{width:min(460px,90vw);text-align:center}
+#loader h1{font-size:56px;margin:0;color:var(--yel)}#loader h1 span{color:#fff}
+#bar{height:10px;border-radius:5px;background:#ffffff1a;overflow:hidden;margin:16px 0 8px}#bar i{display:block;height:100%;width:0;background:var(--yel);transition:width .3s}
+#lmsg{opacity:.85;min-height:1.4em}
+#lerr{color:#ffb4a8;margin-top:10px}
+.panel{position:absolute;z-index:8;background:#0e1013f2;border-radius:16px;padding:18px;box-shadow:0 20px 60px #000c}
+#finish{left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,92vw);text-align:center}
+#finish h2{font-size:56px;margin:0;color:var(--yel)}#finish .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+#finish button{background:#22272e}#finish button.pri{background:var(--yel)}
+#shareurl{width:100%;font:14px Inter;padding:8px;border-radius:8px;border:0;margin-top:8px}
+#touch{position:absolute;inset:auto 0 200px 0;display:none;justify-content:space-between;padding:0 14px;pointer-events:none}
+#touch div{display:flex;gap:10px;pointer-events:auto}
+#touch button{width:74px;height:74px;border-radius:50%;font-size:26px;background:#0e1013b0;border:2px solid #ffffff40}
+@media (pointer:coarse){#touch{display:flex}}
+@media(max-width:640px){#guide{top:118px;min-width:200px}#guide .d{font-size:26px}#guide .t{font-size:18px}#mini{width:120px;height:120px}#speedo .v{font-size:52px}#street{bottom:150px;font-size:17px;max-width:80vw}#stats{top:118px}#warn{top:210px}}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/addons/"}}</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="loader"><div class="in">
+  <h1 class="sign">HOME<span> ROADS</span></h1>
+  <div id="bar"><i></i></div>
+  <div id="lmsg">Starting…</div>
+  <div id="lerr"></div>
+  <p style="opacity:.6;font-size:13px">Building real streets, buildings, bridges and traffic from OpenStreetMap. Big cities take up to a minute.</p>
+  <button id="lback" class="pri hidden">Back to the globe</button>
+</div></div>
+
+<div id="hud" class="hidden">
+  <div id="top">
+    <div class="grp"><button id="bWorld">World</button></div>
+    <div class="grp"><button id="vCar">Car</button><button id="vBike">Cycle</button></div>
+    <div class="grp"><button id="bRace">Race</button><button id="bFree" class="hidden">End race</button></div>
+    <div class="grp"><button id="bCam">Camera</button><button id="bTime">Day</button><button id="bLabels" class="on">Labels</button><button id="bGfx">High</button><button id="bSound">Sound</button></div>
+  </div>
+  <div id="guide" class="sign hidden"><div class="d"></div><div class="t"></div></div>
+  <div id="warn" class="sign hidden"><span></span></div>
+  <div id="stats"><small>Road sense</small><b id="sense">100</b><div id="raceinfo" class="hidden"><small>Time</small><b id="timer">0:00.0</b><small id="cpinfo"></small></div></div>
+  <canvas id="mini" width="340" height="340"></canvas>
+  <div id="street" class="sign">…</div>
+  <div id="speedo"><div class="v sign" id="spd">0</div><div class="u">km/h · <span id="gear">D</span></div></div>
+  <div id="tip"></div>
+  <div id="count" class="sign hidden"></div>
+  <div id="touch"><div><button data-k="left" aria-label="Steer left">◀</button><button data-k="right" aria-label="Steer right">▶</button></div><div><button data-k="down" aria-label="Brake">■</button><button data-k="up" aria-label="Accelerate">▲</button></div></div>
+</div>
+
+<div id="finish" class="panel hidden">
+  <div class="sign" style="font-size:22px">Finish</div>
+  <h2 class="sign" id="fTime">0:00.0</h2><div id="fBest"></div><div id="fSense"></div>
+  <div class="row"><button class="pri" id="fAgain">Race again</button><button id="fShare">Challenge a friend</button><button id="fFree">Free roam</button></div>
+  <div id="sharebox" class="hidden"><small>Send this link. Your friend races the same route.</small><input id="shareurl" readonly></div>
+</div>
+
+<script>
+window.addEventListener('error',function(e){var l=document.getElementById('lerr');if(l&&document.getElementById('loader').style.display!=='none'){l.textContent='Error: '+(e.message||'a file could not load')+'. Please reload, or tell us what you see.';document.getElementById('lback').classList.remove('hidden')}});
+</script>
+<script type="module" src="js/drive.js"></script>
+</body>
+</html>
