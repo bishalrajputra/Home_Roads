@@ -1180,6 +1180,7 @@ function endCrash() {
 }
 
 /* ================= MAIN LOOP ================= */
+const FRAME_HOOKS = [];
 let last = performance.now(), pedal = 0;
 function frame(now) {
   requestAnimationFrame(frame);
@@ -1198,6 +1199,7 @@ function frame(now) {
   ground.position.x = Math.round(S.pos.x / 800) * 800; ground.position.z = Math.round(S.pos.z / 800) * 800; streamTiles(dt);
   if (!CR) updateCamera(dt); hud(dt); drawMini(); if ((S.satT = (S.satT || 0) + dt) > 2) { S.satT = 0; updateSatDetail(); }
   if (engG) { engG.gain.setTargetAtTime(soundOn && S.veh === 'car' && !S.walk ? .045 : 0, AC.currentTime, .1); eng.frequency.setTargetAtTime(48 + Math.abs(S.speed) * 5 + (S.keys.up ? 18 : 0), AC.currentTime, .08); }
+  for (const f of FRAME_HOOKS) { try { f(dt); } catch (e) { } }
   if (S.gfx === 'high') composer.render(); else renderer.render(scene, camera);
 }
 
@@ -1223,7 +1225,7 @@ $('fShare').onclick = () => { const r = S.route, u = location.href.split('#')[0]
 
 /* ================= START ================= */
 buildMaterials(); bridgeMatSide(); TEX.ground.repeat.set(1000, 1000); ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), MAT.ground); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; scene.add(ground); makePlayer(); resize(); applyTime(); applyGfx(); requestAnimationFrame(frame);
-window.__HR = { S, W, AI, scene, loadArea, TILES, crash: (v) => crash(v, null), get CR() { return CR; } };
+window.__HR = { S, W, AI, scene, loadArea, TILES, crash: (v) => crash(v, null), get CR() { return CR; }, toW: (lon, lat) => toW(lon, lat), toLL: (x, z) => toLL(x, z), get O() { return O; }, makeHuman, makeCar, makeBike, heightAt, tip, hooks: FRAME_HOOKS, get player() { return player; }, setChar: c => { S.char = c; store.set('char', c); $('bChar').textContent = c === 'male' ? 'Me: Man' : 'Me: Woman'; } };
 (async () => {
   const h = location.hash; let m;
   if ((m = h.match(/^#race=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),(car|bike)(?:,([\d.]+))?/))) {

@@ -78,6 +78,7 @@ button:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
   <div id="top">
     <div class="grp"><button id="bWorld">World</button><button id="bFly">Fly here</button></div>
     <div class="grp"><button id="vCar">Car</button><button id="vBike">Cycle</button><button id="bWalk">Get out (F)</button><button id="bChar">Me: Man</button></div>
+    <div class="grp"><button id="bPeople">People <span id="pBadge" class="badge hidden">0</span></button></div>
     <div class="grp"><button id="bRace">Race</button><button id="bFree" class="hidden">End race</button></div>
     <div class="grp"><button id="bCam">Camera</button><button id="bTime">Day</button><button id="bPhoto">Real photo</button><button id="bLabels" class="on">Labels</button><button id="bGfx">High</button><button id="bSound">Sound</button></div>
   </div>
@@ -105,5 +106,7 @@ button:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
 window.addEventListener('error',function(e){var l=document.getElementById('lerr');if(l&&document.getElementById('loader').style.display!=='none'){l.textContent='Error: '+(e.message||'a file could not load')+'. Please reload, or tell us what you see.';document.getElementById('lback').classList.remove('hidden')}});
 </script>
 <script type="module" src="js/drive.js"></script>
+<script src="vendor/supabase/supabase.js" defer></script>
+<script type="module" src="js/social.js"></script>
 </body>
 </html>
