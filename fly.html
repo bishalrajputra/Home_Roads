@@ -50,6 +50,8 @@ button:hover{background:#ffffff1a}button.on{background:var(--yel);color:#111}
 #loader h1{font:800 44px "Barlow Condensed",Inter;margin:0 0 6px;letter-spacing:.06em}
 #loader p{opacity:.8;margin:0}
 .maplibregl-ctrl-attrib{font-size:10px}
+#mini{position:absolute;right:16px;bottom:246px;width:170px;height:170px;border-radius:50%;border:3px solid #ffffffb0;box-shadow:0 6px 24px #0008;background:#14181d;cursor:pointer}
+@media(max-width:640px){#mini{width:120px;height:120px;bottom:206px}}
 @media(max-width:640px){#find input{width:120px}.gauge{min-width:84px;padding:6px 10px}.gauge .v{font-size:26px}#comp{width:220px;top:110px}#place{bottom:auto;top:150px;font-size:16px}#inst{bottom:12px}#thr{height:170px}}
 </style>
 <script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/addons/"}}</script>
@@ -67,6 +69,7 @@ button:hover{background:#ffffff1a}button.on{background:var(--yel);color:#111}
   </div>
   <div id="comp"><div class="strip" id="strip"></div></div>
   <div id="warn" class="hidden">PULL UP</div>
+  <canvas id="mini" width="340" height="340" title="Map: tap to switch satellite / road map"></canvas>
   <div id="inst">
     <div class="gauge"><div class="l">SPEED</div><div class="v sign" id="gSpd">0</div><div class="u">km/h</div></div>
     <div class="gauge"><div class="l">HEIGHT</div><div class="v sign" id="gAlt">0</div><div class="u" id="gVs">m above ground</div></div>

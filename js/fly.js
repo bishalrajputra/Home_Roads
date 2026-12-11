@@ -56,7 +56,7 @@ const map = new maplibregl.Map({ container: 'map', style, center: [S.lon, S.lat]
 let terrainOn = false;
 map.on('load', () => {
   try { map.setTerrain({ source: 'dem', exaggeration: 1 }); terrainOn = true; } catch (e) { }
-  applyLayers();
+  applyLayers(); realLight(); setInterval(realLight, 60000);
   start();
 });
 map.on('error', e => { if (e && e.sourceId === 'dem' && terrainOn) { /* keep flying on a flat Earth if hills fail */ } });
@@ -274,6 +274,7 @@ function hud() {
   const A = AIR[S.type];
   $('gSpd').textContent = Math.round(Math.abs(S.v) * 3.6);
   $('gAlt').textContent = Math.max(0, Math.round(S.alt - S.ground));
+  drawMini();
   $('gVs').textContent = (S.vs >= 0 ? '▲ ' : '▼ ') + Math.abs(S.vs).toFixed(0) + ' m/s · above ground';
   $('thrFill').style.height = (S.thr * 100) + '%'; $('thrV').textContent = A.heli ? (S.thr > .55 ? 'UP' : S.thr < .45 ? 'DOWN' : 'HOVER') : Math.round(S.thr * 100) + '%' + (S.ab && S.type === 'jet' ? ' AB' : '');
   const strip = $('strip'); const px = 3; const marks = []; for (let d = -180; d <= 540; d += 15) { const h = wrap(d); const n = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' }[h]; marks.push(`<span style="position:absolute;left:${(d + 180) * px}px;transform:translateX(-50%);color:${n ? '#ffd23f' : '#fff9'}">${n || '|'}</span>`); }
@@ -360,3 +361,38 @@ function start() {
   requestAnimationFrame(frame);
 }
 window.__FLY = { S, map, crash, setType };
+
+/* ================= MINIMAP: satellite (or road map) around the aircraft, turning with it, zooming out as you climb ================= */
+const MINI_SRC = { sat: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'], map: ['https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png'] };
+let miniMode = store.get('flyMini', 'sat'); if (!MINI_SRC[miniMode]) miniMode = 'sat';
+const miniCache = new Map(); let miniT = 0;
+function miniImg(url) { let im = miniCache.get(url); if (!im) { im = new Image(); im.onerror = () => { im.bad = true; }; im.src = url; miniCache.set(url, im); if (miniCache.size > 300) miniCache.delete(miniCache.keys().next().value); } return im; }
+function drawMini() {
+  const now = performance.now(); if (now - miniT < 90) return; miniT = now;
+  const c = $('mini'); if (!c) return; const x = c.getContext('2d'), Wd = c.width, agl = Math.max(30, S.alt - (S.ground || 0));
+  const z = Math.max(8, Math.min(17, Math.round(17.5 - Math.log2(agl / 60)))), n = 2 ** z, tp = 200; // tile drawn at 200 px
+  const fx = (S.lon + 180) / 360 * n, sl = Math.sin(S.lat * D2R), fy = (.5 - Math.log((1 + sl) / (1 - sl)) / (4 * Math.PI)) * n;
+  x.clearRect(0, 0, Wd, Wd); x.save(); x.beginPath(); x.arc(Wd / 2, Wd / 2, Wd / 2, 0, 7); x.clip(); x.fillStyle = miniMode === 'map' ? '#f2efe9' : '#14181d'; x.fillRect(0, 0, Wd, Wd);
+  x.translate(Wd / 2, Wd / 2); x.rotate(-S.hdg * D2R); const rt = Math.ceil(Wd * .75 / tp) + 1;
+  for (const L of MINI_SRC[miniMode]) for (let ty = Math.floor(fy) - rt; ty <= Math.floor(fy) + rt; ty++) for (let tx = Math.floor(fx) - rt; tx <= Math.floor(fx) + rt; tx++) {
+    if (ty < 0 || ty >= n) continue; const im = miniImg(L.replace('{z}', z).replace('{x}', ((tx % n) + n) % n).replace('{y}', ty));
+    if (im.complete && !im.bad && im.naturalWidth) x.drawImage(im, (tx - fx) * tp, (ty - fy) * tp, tp + .6, tp + .6);
+  }
+  x.restore();
+  const g = x.createRadialGradient(Wd / 2, Wd / 2, Wd * .38, Wd / 2, Wd / 2, Wd / 2); g.addColorStop(0, '#0000'); g.addColorStop(1, '#0007'); x.fillStyle = g; x.beginPath(); x.arc(Wd / 2, Wd / 2, Wd / 2, 0, 7); x.fill();
+  x.fillStyle = '#ffd23f'; x.strokeStyle = '#111'; x.lineWidth = 3; x.beginPath(); x.moveTo(Wd / 2, Wd / 2 - 20); x.lineTo(Wd / 2 + 16, Wd / 2 + 12); x.lineTo(Wd / 2, Wd / 2 + 5); x.lineTo(Wd / 2 - 16, Wd / 2 + 12); x.closePath(); x.stroke(); x.fill();
+  const na = -S.hdg * D2R, nx = Wd / 2 + Math.sin(na) * (Wd / 2 - 22), ny = Wd / 2 - Math.cos(na) * (Wd / 2 - 22);
+  x.fillStyle = '#000a'; x.beginPath(); x.arc(nx, ny, 16, 0, 7); x.fill(); x.fillStyle = '#fff'; x.font = 'bold 20px Inter'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('N', nx, ny + 1);
+  const km = 2 * (Wd / 2) / tp * 40075016 * Math.cos(S.lat * D2R) / n / 1000; x.fillStyle = '#000a'; x.fillRect(Wd / 2 - 44, Wd - 40, 88, 24); x.fillStyle = '#fff'; x.font = '600 15px Inter'; x.fillText(km >= 10 ? Math.round(km) + ' km wide' : km.toFixed(1) + ' km wide', Wd / 2, Wd - 27);
+}
+$('mini').onclick = () => { miniMode = miniMode === 'sat' ? 'map' : 'sat'; store.set('flyMini', miniMode); miniT = 0; };
+
+/* real day and night: the sky and ground follow the real sun at the place you fly over */
+function sunEl(lat, lon) { const d = Date.now() / 86400000 - 10957.5, r = D2R, g = (357.529 + .98560028 * d) * r, L = (280.459 + .98564736 * d + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * r, e = (23.439 - .00000036 * d) * r, ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L)), H = (280.46061837 + 360.98564736629 * d + lon) * r - ra, la = lat * r; return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H)) / r; }
+let lightNow = '';
+function realLight() {
+  const el = sunEl(S.lat, S.lon), k = el > 6 ? 'day' : el > -6 ? 'dusk' : 'night'; if (k === lightNow) return; lightNow = k;
+  const sky = { day: ['#4f95e8', '#dcecff', '#d3e4f3', 1], dusk: ['#2b3f73', '#f0a27a', '#c98f7c', .7], night: ['#050914', '#1a2540', '#0b1020', .38] }[k];
+  try { map.setSky({ 'sky-color': sky[0], 'horizon-color': sky[1], 'fog-color': sky[2], 'sky-horizon-blend': .5, 'horizon-fog-blend': .7, 'fog-ground-blend': .75, 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 8, 1, 11, 0] }); map.setPaintProperty('sat', 'raster-brightness-max', sky[3]); } catch (e) { }
+  if (k === 'night') tip('It is night here right now (real time).', 3000);
+}

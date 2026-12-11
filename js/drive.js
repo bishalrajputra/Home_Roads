@@ -65,7 +65,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const S = {
   veh: store.get('veh', 'car'), pos: new THREE.Vector3(), y: 0, heading: 0, speed: 0, steer: 0, keys: {},
   cam: 'chase', sense: 100, onRoad: true, offT: 0, running: false, countdown: false, route: null,
-  time: store.get('time', 'day'), gfx: store.get('gfx', matchMedia('(pointer:coarse)').matches ? 'low' : 'high'),
+  time: 'day', timeMode: store.get('timeMode', 'real'), gfx: store.get('gfx', matchMedia('(pointer:coarse)').matches ? 'low' : 'high'),
   labels: true, photo: store.get('photo', true), leftHand: false, areaC: null, loading: false, wheelRot: 0
 };
 
@@ -113,8 +113,21 @@ const TIMES = {
   night: { elev: -12, az: 250, sun: 0.25, sunC: 0x8fa8ff, hemi: 0.12, exp: 0.9, fog: 0x0b1020, env: .15, lamps: 1, win: 1, turb: 2, ray: .3 }
 };
 const sunDir = new THREE.Vector3();
+// where the sun really is now at a place (elevation and compass direction, degrees)
+function sunNow(lat, lon, date = new Date()) {
+  const d = date.getTime() / 86400000 - 10957.5, r = D2R;
+  const g = (357.529 + .98560028 * d) * r, q = 280.459 + .98564736 * d, L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * r, e = (23.439 - .00000036 * d) * r;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const H = ((280.46061837 + 360.98564736629 * d + lon) * r) - ra, la = lat * r;
+  const el = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H));
+  const az = Math.atan2(-Math.sin(H), Math.tan(dec) * Math.cos(la) - Math.sin(la) * Math.cos(H));
+  return { el: el / r, az: ((az / r) + 360) % 360 };
+}
+let realSun = null;
 function applyTime() {
-  const t = TIMES[S.time];
+  if (S.timeMode === 'real') { const [lon, lat] = O && O.length ? O : [0, 0]; realSun = sunNow(lat, lon); S.time = realSun.el > 6 ? 'day' : realSun.el > -6 ? 'sunset' : 'night'; } else { realSun = null; S.time = S.timeMode; }
+  const t = Object.assign({}, TIMES[S.time]);
+  if (realSun && S.time !== 'night') { t.elev = S.time === 'day' ? Math.max(12, realSun.el) : Math.max(2, realSun.el + 4); t.az = 180 - realSun.az; }
   sunDir.setFromSphericalCoords(1, (90 - t.elev) * D2R, t.az * D2R);
   const u = sky.material.uniforms; u.sunPosition.value.copy(sunDir); u.turbidity.value = t.turb; u.rayleigh.value = t.ray; u.mieCoefficient.value = 0.005; u.mieDirectionalG.value = 0.8;
   sky.visible = S.time !== 'night';
@@ -124,7 +137,7 @@ function applyTime() {
   MAT.lamp.emissiveIntensity = t.lamps * 4; headL.intensity = S.time === 'day' ? 0 : 60;
   for (const m of Object.values(FACADE)) m.emissiveIntensity = t.win * 1.0;
   bloom.strength = S.time === 'night' ? 0.8 : 0.15; HL.forEach(m => m.emissiveIntensity = S.time === 'day' ? .25 : 3);
-  $('bTime').textContent = { day: 'Day', sunset: 'Sunset', night: 'Night' }[S.time];
+  $('bTime').textContent = S.timeMode === 'real' ? 'Real time (' + { day: 'day', sunset: S.time === 'sunset' && realSun && realSun.az > 180 ? 'evening' : 'morning', night: 'night' }[S.time] + ')' : { day: 'Day', sunset: 'Sunset', night: 'Night' }[S.time];
 }
 
 /* ================= PROCEDURAL TEXTURES ================= */
@@ -1253,6 +1266,7 @@ async function loadArea(lat, lon) {
   loadMsg('Ready!', 1); await sleep(150);
   $('loader').style.display = 'none'; $('hud').classList.remove('hidden');
   S.loading = false; S.running = true;
+  if (S.timeMode === 'real' && S.time !== 'day') setTimeout(() => tip(S.time === 'night' ? 'It is night here right now, so you drive in the dark (real time). Change it in Settings.' : 'The sun is low here right now (real time).', 4000), 4500);
   if (S.leftHand) tip('Here traffic drives on the LEFT side of the road.', 4000);
   store.set('last', { lat, lon });
 }
@@ -1768,7 +1782,8 @@ $('gl').addEventListener('pointerdown', () => { $('setp').classList.add('hidden'
 $('bMusic').onclick = () => MUSIC.toggle(); $('bStation').onclick = () => MUSIC.next(); $('mVol').oninput = e => MUSIC.vol(e.target.value / 100); $('mVol').value = Math.round(store.get('mvol', .45) * 100); $('bChar').onclick = () => { S.char = S.char === 'male' ? 'female' : 'male'; store.set('char', S.char); $('bChar').textContent = S.char === 'male' ? 'Me: Man' : 'Me: Woman'; if (S.walk) { const p = player.position.clone(); scene.remove(player); player = makeHuman(S.char, 'walker', myLook()); scene.add(player); } }; $('bChar').textContent = S.char === 'male' ? 'Me: Man' : 'Me: Woman'; $('bFree').onclick = endRace;
 $('bCam').onclick = () => { S.cam = S.cam === 'chase' ? 'far' : S.cam === 'far' ? 'hood' : 'chase'; tip({ chase: 'Chase camera', far: 'High camera: see more of the area', hood: 'Driver view' }[S.cam], 1300); };
 { const cb = $('bCam').onclick; $('bCam').onclick = () => { cb(); $('bCam').textContent = { chase: 'Chase', far: 'High', hood: 'Driver view' }[S.cam]; }; }
-$('bTime').onclick = () => { S.time = S.time === 'day' ? 'sunset' : S.time === 'sunset' ? 'night' : 'day'; store.set('time', S.time); applyTime(); };
+$('bTime').onclick = () => { const M = ['real', 'day', 'sunset', 'night']; S.timeMode = M[(M.indexOf(S.timeMode) + 1) % M.length]; store.set('timeMode', S.timeMode); applyTime(); tip(S.timeMode === 'real' ? 'Real time: day and night follow the real sun at this place.' : 'Time of day fixed to ' + S.timeMode + '. Press again for real time.', 2200); };
+setInterval(() => { if (S.timeMode === 'real' && S.running) { const was = S.time; applyTime(); if (was !== S.time) tip(S.time === 'night' ? 'Night is falling here.' : S.time === 'day' ? 'The sun is up here.' : 'The sun is low here.', 2500); } }, 60000);
 $('bPhoto').onclick = () => { S.photo = !S.photo; store.set('photo', S.photo); $('bPhoto').classList.toggle('on', S.photo); for (const T of [...TILES.values()]) if (T.state === 'ready') unloadTile(T); rebuildAggregates(true); if (!S.photo) clearSatDetail(); else { updateSatDetail(true); updateFarSat(); } groundUV(); };
 $('bPhoto').classList.toggle('on', S.photo);
 $('bLabels').onclick = () => { S.labels = !S.labels; $('bLabels').classList.toggle('on', S.labels); updateLabels(); };
