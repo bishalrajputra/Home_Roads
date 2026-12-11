@@ -295,7 +295,7 @@ function tick(dt) {
     if (now - o.last > 12000) { removeOther(id); continue; }
     const m = o.mesh; m.position.x += (o.target.x - m.position.x) * Math.min(1, dt * 6); m.position.z += (o.target.z - m.position.z) * Math.min(1, dt * 6); m.position.y += (o.target.y - m.position.y) * Math.min(1, dt * 6);
     const dh = ((o.target.h - o.h + 540) % 360) - 180; o.h += dh * Math.min(1, dt * 6); m.rotation.y = -o.h * D2R;
-    if (m.parts && m.parts.legL) { o.stride = (o.stride || 0) + dt * Math.abs(o.v) * 3.4; const a = Math.sin(o.stride) * Math.min(.7, Math.abs(o.v) * .28); m.parts.legL.rotation.x = a; m.parts.legR.rotation.x = -a; m.parts.armL.rotation.x = -a * .8; m.parts.armR.rotation.x = a * .8; }
+    if (m.parts && m.parts.legL) { o.stride = (o.stride || 0) + dt * (Math.abs(o.v) * 3.2 + .001); if (HR.poseWalk) HR.poseWalk(m.parts, o.stride, Math.min(.65, Math.abs(o.v) * .26)); }
     if (m.parts && m.parts.wheels) m.parts.wheels.forEach(w => w.parts && w.parts.spin && (w.parts.spin.rotation.x -= o.v * dt / .36));
   }
 }
@@ -305,7 +305,7 @@ function onPos(p) {
   const kind = p.walk ? 'walk:' + p.gender : p.veh;
   if (o && o.kind !== kind) { removeOther(p.id); o = null; }
   if (!o) {
-    const mesh = p.walk ? HR.makeHuman(p.gender) : p.veh === 'bike' ? HR.makeBike() : HR.makeCar(p.gender === 'female' ? 0xd6336c : 0x2f6fde, true);
+    const mesh = p.walk ? HR.makeHuman(p.gender, 'walker') : p.veh === 'bike' ? HR.makeBike() : HR.makeCar(p.gender === 'female' ? 0xd6336c : 0x2f6fde, true);
     mesh.position.set(x, p.y || 0, z); HR.scene.add(mesh);
     const tag = nameTag(p.name, p.status); tag.position.y = p.walk ? 2.4 : 2.6; mesh.add(tag);
     o = { mesh, tag, kind, h: p.h, name: p.name, gender: p.gender, status: p.status, target: { x, z, y: p.y || 0, h: p.h }, last: 0, v: 0 }; others.set(p.id, o);
