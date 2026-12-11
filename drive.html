@@ -60,6 +60,13 @@ button:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
 #replay .rtag{position:absolute;top:calc(11vh + 14px);left:22px;font:800 15px Inter,sans-serif;letter-spacing:.18em;color:#fff;text-shadow:0 2px 8px #000}
 #replay .rec{display:inline-block;width:11px;height:11px;border-radius:50%;background:#ff2d2d;margin-right:10px;animation:bl 1s infinite}@keyframes bl{50%{opacity:.2}}
 #replay .skip{position:absolute;bottom:calc(11vh + 14px);right:22px;font:600 13px Inter,sans-serif;color:#fffc}
+#setp{position:absolute;top:62px;right:10px;width:300px;max-width:calc(100vw - 20px);background:#0e1013ee;backdrop-filter:blur(8px);border-radius:14px;padding:10px 12px;z-index:5;border:1px solid #ffffff1a}
+#setp .sh{font:800 13px Inter;letter-spacing:.14em;opacity:.7;margin:2px 0 8px}
+#setp .row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;font-size:13px}
+#setp .row button{min-width:110px;background:#ffffff14}#setp .row button.on{background:var(--yel);color:#111}
+#setp .keys{font-size:11px;opacity:.65;margin-top:8px;line-height:1.5}
+#act{position:absolute;left:50%;bottom:66px;transform:translateX(-50%);background:var(--yel);color:#111;font:800 17px Inter;padding:12px 22px;border-radius:30px;box-shadow:0 6px 24px #000a;z-index:5;animation:pop .25s ease-out}
+@keyframes pop{from{transform:translateX(-50%) scale(.6);opacity:0}}
 </style>
 <script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/addons/"}}</script>
 </head>
@@ -76,12 +83,27 @@ button:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
 
 <div id="hud" class="hidden">
   <div id="top">
-    <div class="grp"><button id="bWorld">World</button><button id="bFly">Fly here</button></div>
-    <div class="grp"><button id="vCar">Car</button><button id="vBike">Cycle</button><button id="bWalk">Get out (F)</button><button id="bChar">Me: Man</button></div>
-    <div class="grp"><button id="bPeople">People <span id="pBadge" class="badge hidden">0</span></button></div>
-    <div class="grp"><button id="bRace">Race</button><button id="bFree" class="hidden">End race</button></div>
-    <div class="grp"><button id="bCam">Camera</button><button id="bTime">Day</button><button id="bPhoto">Real photo</button><button id="bLabels" class="on">Labels</button><button id="bGfx">High</button><button id="bSound">Sound</button></div>
+    <div class="grp"><button id="bWorld" title="Back to the globe">🌍 World</button></div>
+    <div class="grp"><button id="vCar">🚗 Car</button><button id="vBike">🚲 Cycle</button><button id="bWalk">🚶 Walk</button></div>
+    <div class="grp"><button id="bRace">🏁 Race</button><button id="bFree" class="hidden">End race</button></div>
+    <div class="grp"><button id="bPeople">👥 People <span id="pBadge" class="badge hidden">0</span></button></div>
+    <div class="grp"><button id="bMusic" title="Music on or off">♪ Music</button><button id="bStation" title="Change song">⏭</button></div>
+    <div class="grp"><button id="bSet">⚙ Settings</button></div>
   </div>
+  <div id="setp" class="hidden">
+    <div class="sh">SETTINGS</div>
+    <div class="row"><span>Camera</span><button id="bCam">Chase</button></div>
+    <div class="row"><span>Time of day</span><button id="bTime">Day</button></div>
+    <div class="row"><span>Real satellite ground</span><button id="bPhoto">Real photo</button></div>
+    <div class="row"><span>Place names</span><button id="bLabels" class="on">Labels</button></div>
+    <div class="row"><span>Graphics</span><button id="bGfx">High</button></div>
+    <div class="row"><span>Car sounds</span><button id="bSound">Sound</button></div>
+    <div class="row"><span>Music volume</span><input id="mVol" type="range" min="0" max="100" value="45"></div>
+    <div class="row"><span>My character</span><button id="bChar">Me: Man</button></div>
+    <div class="row"><span>Fly over this place</span><button id="bFly">✈ Fly here</button></div>
+    <div class="keys">Keys: W A S D drive or walk · F get out, get in, take a car, go inside · Shift run · R back to road · C camera · N day/night · L labels · M music</div>
+  </div>
+  <button id="act" class="hidden">F · Take this car</button>
   <div id="guide" class="sign hidden"><div class="d"></div><div class="t"></div></div>
   <div id="warn" class="sign hidden"><span></span></div>
   <div id="stats"><small>Road sense</small><b id="sense">100</b><div id="raceinfo" class="hidden"><small>Time</small><b id="timer">0:00.0</b><small id="cpinfo"></small></div></div>
