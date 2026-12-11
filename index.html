@@ -82,6 +82,7 @@ input{font:16px Inter,sans-serif;padding:11px 14px;border-radius:10px;border:2px
 .veh{height:96px;border-radius:14px;background:#ffffff0d;border:2px solid #ffffff1a;display:grid;place-items:center;gap:2px;transition:transform .3s,border-color .3s,background .3s;padding:6px}
 .veh svg{width:70px;height:44px}.veh:hover{transform:rotateY(14deg) translateZ(12px)}
 .veh.on{border-color:var(--yel);background:#ffd23f1f;color:#fff}
+#picks .pin{background:#ffd23f22;border-color:#ffd23f66}#picks .pin i{font-style:normal;margin-left:6px;opacity:.6;padding:0 3px;border-radius:6px}#picks .pin i:hover{opacity:1;background:#e8251a}
 #picks button{font-size:13px;padding:6px 10px;min-height:34px;background:#ffffff10;border:1px solid #ffffff18;transition:transform .2s}#picks button:hover{transform:translateY(-2px) scale(1.03)}
 #ePlay{width:100%;font:800 24px "Barlow Condensed",Inter,sans-serif;letter-spacing:1px;padding:16px;border-radius:14px;background:linear-gradient(180deg,#ffe066,#f5b800);color:#111;box-shadow:0 10px 30px #ffd23f55;animation:pulse 2s ease-in-out infinite}
 @keyframes pulse{50%{box-shadow:0 10px 44px #ffd23faa;transform:translateY(-1px)}}
@@ -164,8 +165,9 @@ kbd{background:#2a3038;border-radius:4px;padding:1px 6px;font:12px Inter}
       <div id="mresults" class="hidden"></div>
     </section>
     <section class="card">
-      <h3>FAMOUS PLACES</h3>
+      <h3>MY PLACES &amp; FAMOUS PLACES</h3>
       <div class="picks" id="picks" style="margin:0"></div>
+      <button id="pinBtn" style="margin-top:8px;width:100%;font-size:13px">📍 Pin the place on the map</button>
     </section>
     <section class="card">
       <h3>CHOOSE YOUR RIDE</h3>
@@ -618,9 +620,21 @@ function flyToPlace(p,name,bb){touched=true;
   store.set('lastName',name);$('mstatus').textContent='Flying to '+name.split(',')[0]+'…'}
 $('ePlay').onclick=playHere;$('bWorld').onclick=explore;
 $('searchbox').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim();if(q)search(q,$('results'),goTo);$('q').blur()};
-$('picks').innerHTML=PICKS.map((p,i)=>`<button data-i="${i}">${esc(p[0])}</button>`).join('');
-$('picks').querySelectorAll('button').forEach(b=>b.onclick=()=>{const p=PICKS[+b.dataset.i];flyToPlace([p[2],p[1]],p[0])});
-const last0=store.get('last',null);if(last0){const b=document.createElement('button');b.className='pri';b.textContent='Continue: '+last0.name.split(',')[0];b.onclick=()=>drive3d(last0.p);$('picks').prepend(b)}
+// quick picks: the player's own pinned places first (saved in this browser), then famous places
+function drawPicks(){
+  const pins=store.get('pins',[]);
+  $('picks').innerHTML=pins.map((p,i)=>`<button class="pin" data-p="${i}" title="Go to your pinned place">📍 ${esc(p.n)}<i data-x="${i}" title="Remove this pin">✕</i></button>`).join('')+PICKS.map((p,i)=>`<button data-i="${i}">${esc(p[0])}</button>`).join('');
+  $('picks').querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const p=PICKS[+b.dataset.i];flyToPlace([p[2],p[1]],p[0])});
+  $('picks').querySelectorAll('[data-p]').forEach(b=>b.onclick=e=>{const i=+b.dataset.p,ps=store.get('pins',[]);
+    if(e.target.dataset.x!=null){e.stopPropagation();ps.splice(i,1);store.set('pins',ps);drawPicks();$('mstatus').textContent='Pin removed.';return}
+    const p=ps[i];if(!p)return;touched=true;map.flyTo({center:[p.lon,p.lat],zoom:p.z||16.5,duration:3000});store.set('lastName',p.n);$('mstatus').textContent='Flying to '+p.n+'…'});
+  const last0=store.get('last',null);if(last0){const b=document.createElement('button');b.className='pri';b.textContent='Continue: '+last0.name.split(',')[0];b.onclick=()=>drive3d(last0.p);$('picks').prepend(b)}
+}
+drawPicks();
+$('pinBtn').onclick=()=>{const c=map.getCenter(),z=Math.max(15,Math.min(18,map.getZoom())),ln=store.get('lastName','');
+  if(map.getZoom()<10){$('mstatus').textContent='Zoom in to the place first (search it or tap the map), then pin it.';return}
+  let n=prompt('Name for this pin',(ln&&ln!=='your area'?ln.split(',')[0]:'My place').slice(0,40));if(n==null)return;n=n.trim().slice(0,40)||'My place';
+  const ps=store.get('pins',[]);ps.unshift({n,lat:+c.lat.toFixed(6),lon:+c.lng.toFixed(6),z:+z.toFixed(1)});store.set('pins',ps.slice(0,12));drawPicks();$('mstatus').textContent='Pinned “'+n+'”. It is now at the top of your places.'};
 $('mGeo').onclick=()=>{if(!navigator.geolocation){$('mstatus').textContent='Location is not available in this browser.';return}
   $('mstatus').textContent='Asking for your location…';
   navigator.geolocation.getCurrentPosition(p=>flyToPlace([p.coords.longitude,p.coords.latitude],'your area'),()=>{$('mstatus').textContent='Location was blocked. Type your area in the search box instead.'},{timeout:10000})};

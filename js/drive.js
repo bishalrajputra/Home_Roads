@@ -13,7 +13,7 @@ const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.k
 const ROUTERS = { car: 'https://router.project-osrm.org/route/v1/driving/', bike: 'https://routing.openstreetmap.de/routed-bike/route/v1/driving/' };
 const TILE = 700; // world is streamed in 700 m square tiles
 const VEH = {
-  car: { max: 38, acc: 6.5, brk: 13, rev: 7, turn: 120, offroad: .35 },
+  car: { max: 38, acc: 6.5, brk: 13, rev: 7, turn: 120, offroad: .3 },
   bike: { max: 10, acc: 2.6, brk: 6, rev: 1.5, turn: 160, offroad: .6 }
 };
 const ROAD = { // width (m), drivable by AI, marking style, layer order
@@ -221,8 +221,8 @@ function tileQuery(so, we, no, ea) {
   const a = `(${so},${we},${no},${ea})`;
   return `[out:json][timeout:60][maxsize:200000000];(
 way["highway"]${a};way["building"]${a};
-way["landuse"~"^(grass|park|forest|meadow|recreation_ground|village_green|cemetery|farmland|orchard)$"]${a};
-way["leisure"]${a};way["natural"~"^(water|wood|grassland|scrub)$"]${a};
+way["landuse"~"^(grass|park|forest|meadow|recreation_ground|village_green|cemetery|farmland|orchard|vineyard|plant_nursery|allotments|farmyard)$"]${a};
+way["leisure"]${a};way["natural"~"^(water|wood|grassland|scrub|heath|wetland)$"]${a};relation["landuse"~"^(forest|farmland|orchard)$"]${a};relation["natural"="wood"]${a};
 way["waterway"~"^(river|canal|stream|drain)$"]${a};relation["natural"="water"]${a};relation["water"]${a};relation["building"]${a};relation["landuse"="reservoir"]${a};way["railway"="rail"]${a};
 node["natural"="tree"]${a};node["highway"~"^(traffic_signals|stop|give_way|crossing)$"]${a};node["railway"="level_crossing"]${a};
 node["amenity"]${a};node["shop"]${a};node["tourism"]${a};node["leisure"]${a};node["historic"]${a};node["office"]["name"]${a};node["place"]${a};node["highway"="street_lamp"]${a};
@@ -272,7 +272,7 @@ async function ensureTerrain(x, z) {
   })();
   return TER.busy;
 }
-function resetTerrain() { TER.data = null; TER.e0 = null; TER.cx = TER.cz = 1e9; terrU.terrOn.value = 0; demCache.clear(); }
+function resetTerrain() { TER.data = null; TER.e0 = null; TER.cx = TER.cz = 1e9; terrU.terrOn.value = 0; demCache.clear(); FAR.cx = FAR.cz = 1e9; if (FAR.tex) { FAR.tex.dispose(); FAR.tex = null; } clearSatDetail(); groundUV(); }
 const TERR_GLSL = `uniform sampler2D terrTex; uniform vec2 terrOrig; uniform float terrSize; uniform float terrN; uniform float terrOn;
 float terrH(vec2 p) { if (terrOn < .5) return 0.; vec2 uv = clamp((p - terrOrig) / terrSize * (terrN - 1.), vec2(0.), vec2(terrN - 1.001)); ivec2 i = ivec2(floor(uv)); vec2 f = fract(uv);
   float a = texelFetch(terrTex, i, 0).r, b = texelFetch(terrTex, i + ivec2(1, 0), 0).r, c = texelFetch(terrTex, i + ivec2(0, 1), 0).r, d = texelFetch(terrTex, i + ivec2(1, 1), 0).r; return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); }`;
@@ -288,6 +288,7 @@ function terrPatch(m) {
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
     Object.assign(sh.uniforms, terrU);
+    if (m.userData.terrN) sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(normal); { vec2 gp = (modelMatrix * vec4(position, 1.)).xz; float e = 12.; if (terrOn > .5) objectNormal = normalize(vec3(terrH(gp - vec2(e, 0.)) - terrH(gp + vec2(e, 0.)), 2. * e, terrH(gp - vec2(0., e)) - terrH(gp + vec2(0., e)))); }\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif');
     sh.vertexShader = TERR_GLSL + '\n' + sh.vertexShader.replace('#include <project_vertex>', TERR_PROJECT).replace('#include <worldpos_chunk>', '#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0\nvec4 worldPosition = terrWP;\n#endif');
   };
   const k = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : null; m.customProgramCacheKey = () => (k ? k() : '') + '|terr';
@@ -302,7 +303,17 @@ const SAT = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/
 const tileXY = (lon, lat, z) => { const n = 2 ** z; return [Math.floor((lon + 180) / 360 * n), Math.floor((1 - Math.log(Math.tan(lat * D2R) + 1 / Math.cos(lat * D2R)) / Math.PI) / 2 * n)]; };
 const tileLL = (x, y, z) => { const n = 2 ** z; return [x / n * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / D2R]; };
 const loadImg = url => new Promise(res => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = url; });
-async function satPlane(cLon, cLat, radius, z, maxTiles, onProg, bbox) {
+// ground meshes share one world grid (vertices on multiples of GRID metres), so all ground layers lie exactly on top of each other
+// and the sharpest photo always wins (before, the coarse base ground cut through the photo on hills and hid it)
+const GRID = 10, SAT_TONE = .62; // photos already contain sunlight: tone them down so they keep their real colours
+function gridLines(a, b, fineA = -1e9, fineB = 1e9, coarse = 100) { const L = [a]; for (let x = Math.floor(a / GRID) * GRID + GRID; x < b - .01; x += GRID) { if ((x >= fineA && x <= fineB) || x % coarse === 0) L.push(x); } L.push(b); return L; }
+function gridGeo(xs, zs, uvf) {
+  const nx = xs.length, pos = new Float32Array(nx * zs.length * 3), uv = new Float32Array(nx * zs.length * 2), nor = new Float32Array(nx * zs.length * 3), idx = [];
+  let k = 0; for (let j = 0; j < zs.length; j++) for (let i = 0; i < nx; i++, k++) { pos[k * 3] = xs[i]; pos[k * 3 + 2] = zs[j]; nor[k * 3 + 1] = 1; const [u, v] = uvf(xs[i], zs[j]); uv[k * 2] = u; uv[k * 2 + 1] = v; }
+  for (let j = 0; j < zs.length - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(idx); fixUp(g); return g;
+}
+async function satPlane(cLon, cLat, radius, z, maxTiles, onProg, bbox, noGeo) {
   let x0, x1, y0, y1;
   if (bbox) { [x0, y0] = tileXY(bbox[0], bbox[3], z); [x1, y1] = tileXY(bbox[2], bbox[1], z); }
   else { const [cx, cy] = tileXY(cLon, cLat, z), mpt = 40075016 * Math.cos(cLat * D2R) / 2 ** z; const r = Math.min(Math.ceil(radius / mpt), Math.floor(Math.sqrt(maxTiles) / 2)); x0 = cx - r; x1 = cx + r; y0 = cy - r; y1 = cy + r; }
@@ -314,19 +325,49 @@ async function satPlane(cLon, cLat, radius, z, maxTiles, onProg, bbox) {
   try { g.getImageData(0, 0, 1, 1); } catch (e) { return null; }
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.userData.sat = true;
   const nw = tileLL(x0, y0, z), se = tileLL(x1 + 1, y1 + 1, z), [wx, nz] = toW(nw[0], nw[1]), [ex, sz] = toW(se[0], se[1]);
-  const geo = new THREE.PlaneGeometry(ex - wx, sz - nz, Math.min(96, Math.ceil((ex - wx) / 10)), Math.min(96, Math.ceil((sz - nz) / 10))); geo.rotateX(-Math.PI / 2); geo.translate((wx + ex) / 2, 0, (nz + sz) / 2);
+  const geo = noGeo ? null : gridGeo(gridLines(wx, ex), gridLines(nz, sz), (x, zz) => [(x - wx) / (ex - wx), 1 - (zz - nz) / (sz - nz)]);
   return { geo, tex, cx: (wx + ex) / 2, cz: (nz + sz) / 2, wx, ex, nz, sz };
 }
-let satDetail = null, satBusy = false;
-function satMesh(p, y, off) { const m = new THREE.Mesh(p.geo, new THREE.MeshStandardMaterial({ map: p.tex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off })); m.position.y = y; m.receiveShadow = true; return m; }
+let satDetail = null, satNear = null, satBusy = false;
+function satMesh(p, y, off) { const mt = new THREE.MeshStandardMaterial({ map: p.tex, roughness: 1, metalness: 0, polygonOffset: off !== 0, polygonOffsetFactor: off, polygonOffsetUnits: off }); mt.userData.terrN = true; mt.color.setScalar(SAT_TONE); mt.envMapIntensity = .3; const m = new THREE.Mesh(p.geo, mt); m.position.y = y; m.receiveShadow = true; return m; }
+// sharper photo layers that follow the player: zoom 18 for ~1 km around, zoom 19 (about 25 cm a pixel) for the nearest ~600 m
+const SAT_LAYERS = [{ key: 'satDetail', z: 18, r: 420, max: 64, move: 180, y: .02, off: 1 }, { key: 'satNear', z: 19, r: 300, max: 100, move: 110, y: .04, off: 0 }];
 async function updateSatDetail(force) {
-  if (satBusy || !S.photo) return; const c = satDetail && satDetail.userData;
-  if (!force && c && Math.hypot(c.cx - S.pos.x, c.cz - S.pos.z) < 160) return;
-  satBusy = true; const [lon, lat] = toLL(S.pos.x, S.pos.z); const o = O.slice();
-  const p = await satPlane(lon, lat, 380, 18, 64); satBusy = false;
-  if (!p || O[0] !== o[0] || O[1] !== o[1]) return;
-  if (satDetail) { world.remove(satDetail); satDetail.geometry.dispose(); satDetail.material.map.dispose(); }
-  satDetail = satMesh(p, .01, .8); terrGroup(satDetail); satDetail.userData = { cx: p.cx, cz: p.cz }; world.add(satDetail);
+  if (satBusy || !S.photo) return;
+  for (const L of SAT_LAYERS) {
+    const cur = L.key === 'satDetail' ? satDetail : satNear, c = cur && cur.userData;
+    if (!force && c && Math.hypot(c.cx - S.pos.x, c.cz - S.pos.z) < L.move) continue;
+    satBusy = true; const [lon, lat] = toLL(S.pos.x, S.pos.z); const o = O.slice();
+    let p = null; try { p = await satPlane(lon, lat, L.r, L.z, L.max); } finally { satBusy = false; }
+    if (!p || O[0] !== o[0] || O[1] !== o[1] || !S.photo) continue;
+    if (cur) { world.remove(cur); cur.geometry.dispose(); cur.material.map.dispose(); cur.material.dispose(); }
+    const m = satMesh(p, L.y, L.off); terrGroup(m); m.userData = { cx: p.cx, cz: p.cz }; world.add(m);
+    if (L.key === 'satDetail') satDetail = m; else satNear = m;
+  }
+}
+function clearSatDetail() { for (const m of [satDetail, satNear]) if (m) { world.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); } satDetail = satNear = null; }
+// far photo: one low-zoom satellite picture of the whole hills area, so distant hills show their real forests and fields
+const FAR = { tex: null, busy: false, cx: 1e9, cz: 1e9, mat: null, rect: null };
+async function updateFarSat() {
+  if (FAR.busy || !S.photo || !TER.data || (FAR.tex && FAR.cx === TER.cx && FAR.cz === TER.cz)) return;
+  FAR.busy = true; const o = O.slice(), cx = TER.cx, cz = TER.cz;
+  try {
+    const [w, n] = toLL(TER.x0, TER.z0), [e, s2] = toLL(TER.x0 + TER_SIZE, TER.z0 + TER_SIZE), lat = (n + s2) / 2;
+    let z = 15; while (z > 10 && Math.ceil(TER_SIZE / (40075016 * Math.cos(lat * D2R) / 2 ** z)) + 1 > 8) z--;
+    const p = await satPlane(0, 0, 0, z, 0, null, [w, s2, e, n], true);
+    if (!p || O[0] !== o[0] || O[1] !== o[1]) return;
+    if (FAR.tex) FAR.tex.dispose(); FAR.tex = p.tex; FAR.rect = [p.wx, p.ex, p.nz, p.sz]; FAR.cx = cx; FAR.cz = cz;
+    p.tex.wrapS = p.tex.wrapT = THREE.ClampToEdgeWrapping;
+    if (!FAR.mat) { FAR.mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }); FAR.mat.userData.terrN = true; FAR.mat.color.setScalar(SAT_TONE); FAR.mat.envMapIntensity = .3; terrPatch(FAR.mat); }
+    FAR.mat.map = p.tex; FAR.mat.needsUpdate = true; groundUV();
+  } finally { FAR.busy = false; }
+}
+// ground uv is in 8 m units around the ground mesh; move the far photo to match the mesh position
+function groundUV() {
+  if (!ground) return; const usePhoto = S.photo && FAR.tex && FAR.mat;
+  ground.material = usePhoto ? FAR.mat : MAT.ground;
+  if (!usePhoto) return; const [wx, ex, nz, sz] = FAR.rect, Wd = ex - wx, Hd = sz - nz;
+  FAR.tex.repeat.set(8 / Wd, 8 / Hd); FAR.tex.offset.set((ground.position.x - wx) / Wd, (nz + Hd - ground.position.z) / Hd);
 }
 
 /* ================= WORLD BUILDING ================= */
@@ -430,7 +471,7 @@ function bridgeHeights(pts, t) {
 
 async function buildTile(T, data, sat) {
   const first = !S.running;
-  const bigTrees = [], roadGeo = {}, sideGeo = [], bridgeGeo = [], railGeoB = [], kerbGeo = [], roofSat = [], pitchGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], lampPts = [], hospitals = [];
+  const bigTrees = [], roadGeo = {}, sideGeo = [], bridgeGeo = [], railGeoB = [], kerbGeo = [], roofSat = [], pitchGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], forestPts = [], lampPts = [], hospitals = [];
   const els = data.elements; let done = 0; const nodeUse = new Map();
   const ways = els.filter(e => e.type === 'way' && e.geometry && e.geometry.length > 1);
   for (const r of els) if (r.type === 'relation' && r.members) relRings(r).forEach((g, k) => ways.push({ type: 'way', id: 'r' + r.id + '_' + k, geometry: g, tags: r.tags || {} }));
@@ -439,8 +480,10 @@ async function buildTile(T, data, sat) {
   for (const w of ways) {
     const t = w.tags || {}, P = w.geometry.map(pt);
     if (++done % 400 === 0) { if (first) loadMsg(`Building the world… ${done}/${ways.length}`, .55 + .35 * done / ways.length); await sleep(0); }
-    if (wayOwner.has(w.id) && wayOwner.get(w.id) !== T.key && TILES.has(wayOwner.get(w.id))) continue;
-    wayOwner.set(w.id, T.key); T.owned.push(w.id);
+    const landKind = !t.highway && !t.building && !t.waterway && !t.railway ? LAND_KIND(t) : null;
+    let shared = false;
+    if (wayOwner.has(w.id) && wayOwner.get(w.id) !== T.key && TILES.has(wayOwner.get(w.id))) { if (!landKind) continue; shared = true; }
+    else { wayOwner.set(w.id, T.key); T.owned.push(w.id); }
     if (t.highway && ROAD[t.highway]) {
       if ((t.tunnel && t.tunnel !== 'no') || parseFloat(t.layer) < 0 || t.location === 'underground' || t.indoor === 'yes' || t.highway === 'corridor') continue;
       if (t.area === 'yes') continue;
@@ -460,7 +503,7 @@ async function buildTile(T, data, sat) {
         const bn = t['bridge:name'] || t['name:en'] || t.name; T.pois.push({ x: P[mi][0], z: P[mi][1], y: mh + 4.5, kind: 'bridge', name: bn ? (/bridge|pul|setu|pool/i.test(bn) ? bn : bn + ' (bridge)') : 'Bridge' });
         let acc = 0; for (let i = 1; i < P.length; i++) { const L = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); acc += L; if (acc > 18 && hs0[i] > 2.2) { acc = 0; pillarM.push([P[i][0], P[i][1], hsRel[i]]); } }
       }
-      if (style !== 'dirt' && style !== 'paving' && w.nodes && w.nodes.length === P.length) w.nodes.forEach((id, i) => { const u = nodeUse.get(id); if (u) { u.n++; u.w = Math.max(u.w, wd); u.y = Math.max(u.y, hsRel[i] + y); } else nodeUse.set(id, { n: 1, w: wd, y: hsRel[i] + y, p: P[i] }); });
+      if (style !== 'dirt' && style !== 'paving' && w.nodes && w.nodes.length === P.length) w.nodes.forEach((id, i) => { const u = nodeUse.get(id), end = (i === 0 || i === P.length - 1) && !isB; if (u) { u.n++; u.w = Math.max(u.w, wd); u.y = Math.max(u.y, hsRel[i] + y); u.end = u.end && end; u.kw = Math.max(u.kw, wd + (drive ? 1.1 : .5)); } else nodeUse.set(id, { n: 1, w: wd, y: hsRel[i] + y, p: P[i], end, kw: wd + (drive ? 1.1 : .5) }); });
       const name = t['name:en'] || t.name || '', loc = t['name:en'] && t.name && t.name !== t['name:en'] ? t.name : '';
       const way = { id: w.id, t, P, hs, isB, wd, name, loc, drive, oneway: t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.highway === 'motorway' ? 1 : t.oneway === '-1' ? -1 : 0, nodes: w.nodes || [], speed: { motorway: 25, trunk: 20, primary: 15, secondary: 13, tertiary: 12 }[t.highway] || 9 };
       for (let i = 1; i < P.length; i++) { const s = { a: P[i - 1], b: P[i], w: wd, way, i }; T.segs.push(s); gridAdd(W.grid, P[i - 1][0], P[i - 1][1], P[i][0], P[i][1], s); }
@@ -496,13 +539,23 @@ async function buildTile(T, data, sat) {
       else if (t.name || t['name:en']) T.pois.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, y: h + 2.5, kind: POI_COL[t.amenity] ? t.amenity : t.shop ? 'shop' : 'building', name: t['name:en'] || t.name });
       continue;
     }
+    if (landKind) { // fields, forests, water: remembered so cars stay out; forests get real 3D trees in this tile's part
+      let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
+      const tx0 = T.i * TILE - TILE / 2, tz0 = T.j * TILE - TILE / 2, cx0 = Math.max(x0, tx0), cz0 = Math.max(z0, tz0), cx1 = Math.min(x1, tx0 + TILE), cz1 = Math.min(z1, tz0 + TILE);
+      if (cx1 > cx0 && cz1 > cz0) {
+        T.lands.push({ ring, bb: [cx0, cz0, cx1, cz1], kind: landKind });
+        const dens = { forest: S.gfx === 'high' ? 40 : 80, orchard: 60, scrub: 160 }[landKind];
+        if (dens) { const n = Math.min(12000, (cx1 - cx0) * (cz1 - cz0) / dens); for (let i = 0; i < n; i++) { const x = cx0 + rnd() * (cx1 - cx0), z = cz0 + rnd() * (cz1 - cz0); if (inPoly(x, z, ring)) forestPts.push([x, z, landKind === 'scrub' ? .45 + rnd() * .35 : landKind === 'orchard' ? .6 + rnd() * .25 : .85 + rnd() * .7, landKind === 'forest' && rnd() < .5 ? 1 : 0]); } }
+      }
+      if (shared) continue;
+    }
     if (t.name || t['name:en']) { let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); T.pois.push({ x: cx / ring.length, z: cz / ring.length, y: 4, kind: poiKind(t), name: t['name:en'] || t.name }); }
     const isWater = t.natural === 'water' || t.water || t.landuse === 'reservoir' || t.landuse === 'basin', isGreen = !isWater && (t.landuse || t.leisure || t.natural);
     try {
       if (isWater) waterGeo.push(flatPoly(ring, .02, 20));
       else if (isGreen) {
         grassGeo.push(flatPoly(ring, .015, 6));
-        const wooded = /^(forest|wood|orchard)$/.test(t.landuse || t.natural || '');
+        const wooded = false;
         if (wooded) { let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); } const dens = /forest|wood/.test(t.landuse || t.natural) ? 70 : 140; const n = Math.min(400, ((x1 - x0) * (z1 - z0)) / dens); for (let i = 0; i < n; i++) { const x = x0 + rnd() * (x1 - x0), z = z0 + rnd() * (z1 - z0); if (inPoly(x, z, ring)) treePts.push([x, z, .8 + rnd() * .7]); } }
       }
     } catch (e) { }
@@ -528,10 +581,11 @@ async function buildTile(T, data, sat) {
   };
   TEX.grass.repeat.set(1, 1);
   if (sat || TER.data) grassGeo.length = 0;
-  if (sat) T.group.add(satMesh(sat, 0, 1.5));
+  if (sat) T.group.add(satMesh(sat, 0, 2));
   add(grassGeo, MAT.grass); add(waterGeo, MAT.water); add(sideGeo, MAT.side);
-  const caps = []; for (const u of nodeUse.values()) if (u.n > 1) { const c = new THREE.CircleGeometry(u.w / 2 * 1.02, 20); c.rotateX(-Math.PI / 2); c.translate(u.p[0], u.y + .002, u.p[1]); caps.push(c); }
-  add(caps, MAT.road_plain);
+  // round joins where roads meet, and rounded road ends (no more square blocks); a kerb ring under each end
+  const caps = [], kcaps = []; for (const u of nodeUse.values()) { if (u.n > 1 || u.end) { const c = new THREE.CircleGeometry(u.w / 2 * 1.02, 20); c.rotateX(-Math.PI / 2); c.translate(u.p[0], u.y + .002, u.p[1]); caps.push(c); } if (u.end && u.n === 1) { const k = new THREE.CircleGeometry(u.kw / 2, 20); k.rotateX(-Math.PI / 2); k.translate(u.p[0], u.y - .03, u.p[1]); kcaps.push(k); } }
+  add(caps, MAT.road_plain); add(kcaps, MAT.kerb);
   for (let i = treePts.length - 1; i >= 0; i--) { const p = treePts[i], nr = nearestSeg(p[0], p[1]); if ((nr && nr.e < 1.8) || buildingAt(p[0], p[1]) > 0) treePts.splice(i, 1); }
   add(railGeo, new THREE.MeshStandardMaterial({ color: 0x6b5a4a, roughness: 1 }));
   for (const s in roadGeo) add(roadGeo[s], MAT['road_' + s]);
@@ -544,7 +598,7 @@ async function buildTile(T, data, sat) {
   if (roofSat.length) { // real rooftops: the satellite photo is laid on each flat roof
     const k = (sat.ex - sat.wx), q = (sat.sz - sat.nz);
     for (const g of roofSat) { const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) - sat.wx) / k, 1 - (p.getZ(i) - sat.nz) / q); }
-    add(roofSat, new THREE.MeshStandardMaterial({ map: sat.tex, roughness: .9, metalness: 0 }), { cs: false });
+    add(roofSat, new THREE.MeshStandardMaterial({ map: sat.tex, roughness: .9, metalness: 0, color: new THREE.Color().setScalar(SAT_TONE), envMapIntensity: .3 }), { cs: false });
   }
   // trees
   const tp = treePts.slice(0, S.gfx === 'high' ? 12000 : 5000);
@@ -556,6 +610,24 @@ async function buildTile(T, data, sat) {
     const mm = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
     tp.forEach((p, i) => { const s = p[2]; q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.28); mm.compose(new THREE.Vector3(p[0], 0, p[1]), q, new THREE.Vector3(s, s, s)); ti.setMatrixAt(i, mm); ci.setMatrixAt(i, mm); c.setHSL(.22 + rnd() * .1, .45 + rnd() * .2, .22 + rnd() * .12); ci.setColorAt(i, c); });
     ti.castShadow = ci.castShadow = true; T.group.add(ti, ci);
+  }
+  // forests, orchards and scrub: many light trees (round leafy ones and pointed pines)
+  if (forestPts.length) {
+    const cap = S.gfx === 'high' ? 9000 : 3500;
+    for (let i = forestPts.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const tmp = forestPts[i]; forestPts[i] = forestPts[j]; forestPts[j] = tmp; }
+    const fp = []; for (const p of forestPts) { if (fp.length >= cap) break; const nr = nearestSeg(p[0], p[1]); if ((nr && nr.e < 2.5) || buildingAt(p[0], p[1]) > 0) continue; fp.push(p); }
+    const trunkG = new THREE.CylinderGeometry(.2, .3, 3, 5); trunkG.translate(0, 1.5, 0);
+    const leafG = new THREE.IcosahedronGeometry(2.6, 0); leafG.scale(1, 1.15, 1); leafG.translate(0, 4.8, 0);
+    const pineG = new THREE.ConeGeometry(2.1, 7, 7); pineG.translate(0, 5.6, 0);
+    const kinds = [fp.filter(p => !p[3]), fp.filter(p => p[3])];
+    const mm = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+    const ti = new THREE.InstancedMesh(trunkG, MAT.trunk, fp.length); let k = 0;
+    kinds.forEach((list, pine) => {
+      if (!list.length) return; const ci = new THREE.InstancedMesh(pine ? pineG : leafG, MAT.leaf, list.length);
+      list.forEach((p, i) => { const s = p[2]; q.setFromAxisAngle(up, rnd() * 6.28); mm.compose(new THREE.Vector3(p[0], 0, p[1]), q, new THREE.Vector3(s, s * (.85 + rnd() * .4), s)); ti.setMatrixAt(k++, mm); ci.setMatrixAt(i, mm); if (pine) c.setHSL(.3 + rnd() * .05, .35 + rnd() * .15, .14 + rnd() * .06); else c.setHSL(.2 + rnd() * .1, .4 + rnd() * .2, .18 + rnd() * .1); ci.setColorAt(i, c); });
+      ci.castShadow = S.gfx === 'high'; T.group.add(ci);
+    });
+    ti.castShadow = false; T.group.add(ti);
   }
   // big Peepal / Bo and Banyan trees
   if (bigTrees.length) {
@@ -727,6 +799,10 @@ function heightAt(x, z, cur) {
   return best;
 }
 function buildingAt(x, z) { for (const b of gridNear(W.bgrid, x, z)) { if (x < b.bb[0] || x > b.bb[2] || z < b.bb[1] || z > b.bb[3]) continue; if (inPoly(x, z, b.ring)) return b.h; } return 0; }
+// what kind of land is here: forest, farm (fields), orchard, scrub, water, wet, meadow, or null for open ground
+const LAND_KIND = t => { const l = t.landuse, n = t.natural; if (l === 'forest' || n === 'wood') return 'forest'; if (/^(orchard|vineyard|plant_nursery)$/.test(l)) return 'orchard'; if (l === 'farmland' || l === 'allotments') return 'farm'; if (n === 'scrub' || n === 'heath') return 'scrub'; if (n === 'water' || t.water || l === 'reservoir' || l === 'basin') return 'water'; if (n === 'wetland') return 'wet'; if (l === 'meadow' || l === 'grass' || n === 'grassland') return 'meadow'; return null; };
+const NO_CAR = { forest: 'forest', orchard: 'orchard', farm: 'farm fields', scrub: 'bushes', water: 'water', wet: 'wetland' };
+function landAt(x, z) { const l = W.lgrid && W.lgrid.get(Math.floor(x / GC) + ',' + Math.floor(z / GC)); if (!l) return null; let best = null; for (const a of l) { if (x < a.bb[0] || x > a.bb[2] || z < a.bb[1] || z > a.bb[3]) continue; if (inPoly(x, z, a.ring) && (!best || NO_CAR[a.kind])) best = a.kind; } return best; }
 function hitBuilding(x, z) { for (const b of gridNear(W.bgrid, x, z)) { if (x < b.bb[0] || x > b.bb[2] || z < b.bb[1] || z > b.bb[3]) continue; if (inPoly(x, z, b.ring)) return true; } return false; }
 
 /* ================= VEHICLE MODELS ================= */
@@ -937,6 +1013,21 @@ function physics(dt) {
     if (Math.abs(S.speed) > 4) { penal(2, 'Bump! Watch the buildings.'); beep(90, .2); camShake = .5; crash(Math.abs(S.speed), null); }
     S.speed *= -.25; return;
   }
+  if (Math.abs(S.speed) > .05 && S.y - terrainE(S.pos.x, S.pos.z) < 1) {
+    const nrN = nearestSeg(nx, nz);
+    if (!(nrN && nrN.e < 1)) {
+      const here = landAt(S.pos.x, S.pos.z), there = landAt(nx, nz);
+      if (there && NO_CAR[there]) {
+        if (S.veh === 'car' && !(here && NO_CAR[here])) { // a kerb you can't drive over: the car stops at the road side
+          if (Math.abs(S.speed) > 9) { camShake = .25; beep(120, .12); }
+          S.speed = Math.abs(S.speed) > 2 ? -S.speed * .15 : 0;
+          if (!S.landWarnT || performance.now() - S.landWarnT > 4000) { S.landWarnT = performance.now(); tip(`Cars can't drive into the ${NO_CAR[there]}. Stay on the road (or press F and walk).`, 2600); }
+          return;
+        }
+        const lim = (S.veh === 'car' ? .15 : .3) * v.max; if (Math.abs(S.speed) > lim) S.speed -= Math.sign(S.speed) * Math.min(Math.abs(S.speed) - lim, 20 * dt);
+      }
+    }
+  }
   S.pos.x = nx; S.pos.z = nz;
   if (player && !S.walk) S.speed -= 9.8 * Math.sin(player.rotation.x) * dt * .7; // hills slow you down or speed you up
   const gh = heightAt(S.pos.x, S.pos.z, S.y); S.y = Math.abs(gh - S.y) > 3 ? S.y + (gh - S.y) * Math.min(1, dt * 10) : gh;
@@ -1096,6 +1187,7 @@ function tileReadyAt(x, z) { const [i, j] = tileOf(x, z), T = TILES.get(i + ',' 
 function rebuildAggregates(regrid) {
   W.segs = []; W.signals = []; W.pois = []; W.roadsByWay = [];
   if (regrid) { W.grid = new Map(); W.bgrid = new Map(); }
+  W.lgrid = new Map(); for (const T of TILES.values()) if (T.state === 'ready') for (const l of T.lands) gridAdd(W.lgrid, l.bb[0], l.bb[1], l.bb[2], l.bb[3], l);
   for (const T of TILES.values()) {
     if (T.state !== 'ready') continue;
     for (const sg of T.segs) { W.segs.push(sg); if (regrid) gridAdd(W.grid, sg.a[0], sg.a[1], sg.b[0], sg.b[1], sg); }
@@ -1106,7 +1198,7 @@ function rebuildAggregates(regrid) {
 }
 async function loadTile(i, j, first) {
   const key = i + ',' + j; if (TILES.has(key)) return TILES.get(key);
-  const T = { key, i, j, state: 'loading', group: new THREE.Group(), segs: [], blds: [], signals: [], pois: [], ways: [], owned: [], tries: 0 };
+  const T = { key, i, j, state: 'loading', group: new THREE.Group(), segs: [], blds: [], lands: [], signals: [], pois: [], ways: [], owned: [], tries: 0 };
   TILES.set(key, T);
   const x0 = i * TILE - TILE / 2, z0 = j * TILE - TILE / 2, [we, no] = toLL(x0, z0), [ea, so] = toLL(x0 + TILE, z0 + TILE);
   try {
@@ -1116,7 +1208,7 @@ async function loadTile(i, j, first) {
     if (S.photo) { if (first) loadMsg('Downloading the real satellite photo…', .5); sat = await satPlane(0, 0, 0, 17, 0, first ? f => loadMsg('Downloading the real satellite photo… ' + Math.round(f * 100) + '%', .5 + f * .05) : null, [we, so, ea, no]); }
     if (!TILES.has(key)) return T;
     if (first) loadMsg('Reading the real hills and valleys…', .55);
-    await ensureTerrain(i * TILE, j * TILE);
+    await ensureTerrain(i * TILE, j * TILE); updateFarSat();
     if (first) loadMsg('Building the world…', .56);
     await buildTile(T, data, sat);
     terrGroup(T.group); world.add(T.group); T.state = 'ready';
@@ -1654,7 +1746,7 @@ function frame(now) {
   ud.front.forEach(w => w.rotation.y = -S.steer * .45);
   if (S.veh === 'car') { player.rotation.z = S.steer * Math.min(1, Math.abs(S.speed) / 20) * .04; ud.tl.emissiveIntensity = S.keys.down ? 4 : (S.time === 'day' ? .6 : 2); }
   else { pedal += (S.keys.up ? Math.max(4, S.speed * 2.2) : Math.abs(S.speed) * 1.2) * dt; animateBike(player, pedal); player.rotation.z = -S.steer * Math.min(1, Math.abs(S.speed) / 6) * .22; } }
-  ground.position.x = Math.round(S.pos.x / 800) * 800; ground.position.z = Math.round(S.pos.z / 800) * 800; streamTiles(dt);
+  { const gx = Math.round(S.pos.x / 800) * 800, gz = Math.round(S.pos.z / 800) * 800; if (gx !== ground.position.x || gz !== ground.position.z) { ground.position.x = gx; ground.position.z = gz; groundUV(); } } streamTiles(dt);
   if (!CR) updateCamera(dt); hud(dt); updateLife(dt); updateClouds(dt); updateAct(dt); drawMini(); if ((S.satT = (S.satT || 0) + dt) > 2) { S.satT = 0; updateSatDetail(); }
   if (engG) { engG.gain.setTargetAtTime(soundOn && S.veh === 'car' && !S.walk ? .045 : 0, AC.currentTime, .1); eng.frequency.setTargetAtTime(48 + Math.abs(S.speed) * 5 + (S.keys.up ? 18 : 0), AC.currentTime, .08); }
   for (const f of FRAME_HOOKS) { try { f(dt); } catch (e) { } }
@@ -1663,7 +1755,8 @@ function frame(now) {
 
 /* ================= BUTTONS ================= */
 $('bWorld').onclick = () => { location.href = 'index.html'; };
-$('bFly').onclick = () => { const [lon, lat] = toLL(S.pos.x, S.pos.z); location.href = `fly.html#p=${lat.toFixed(6)},${lon.toFixed(6)},jet`; };
+const flyHere = type => { const [lon, lat] = toLL(S.pos.x, S.pos.z); location.href = `fly.html#p=${lat.toFixed(6)},${lon.toFixed(6)},${type}`; };
+$('bFly').onclick = () => flyHere('jet'); $('fJet').onclick = () => flyHere('jet'); $('fLiner').onclick = () => flyHere('liner'); $('fHeli').onclick = () => flyHere('heli');
 $('vCar').onclick = () => { if (S.walk) getIn(); S.veh = 'car'; store.set('veh', 'car'); makePlayer(); if (S.route) tip('Vehicle changes apply to the next race.'); };
 $('vBike').onclick = () => { if (S.walk) getIn(); S.veh = 'bike'; store.set('veh', 'bike'); makePlayer(); if (S.route) tip('Vehicle changes apply to the next race.'); };
 const nextMini = () => setMini(MINI_MODES[(MINI_MODES.indexOf(S.mini) + 1) % MINI_MODES.length]); $('mini').onclick = nextMini; $('miniMode').onclick = nextMini; setMini(S.mini);
@@ -1676,7 +1769,7 @@ $('bMusic').onclick = () => MUSIC.toggle(); $('bStation').onclick = () => MUSIC.
 $('bCam').onclick = () => { S.cam = S.cam === 'chase' ? 'far' : S.cam === 'far' ? 'hood' : 'chase'; tip({ chase: 'Chase camera', far: 'High camera: see more of the area', hood: 'Driver view' }[S.cam], 1300); };
 { const cb = $('bCam').onclick; $('bCam').onclick = () => { cb(); $('bCam').textContent = { chase: 'Chase', far: 'High', hood: 'Driver view' }[S.cam]; }; }
 $('bTime').onclick = () => { S.time = S.time === 'day' ? 'sunset' : S.time === 'sunset' ? 'night' : 'day'; store.set('time', S.time); applyTime(); };
-$('bPhoto').onclick = () => { S.photo = !S.photo; store.set('photo', S.photo); $('bPhoto').classList.toggle('on', S.photo); for (const T of [...TILES.values()]) if (T.state === 'ready') unloadTile(T); rebuildAggregates(true); if (!S.photo && satDetail) { world.remove(satDetail); satDetail = null; } else updateSatDetail(true); };
+$('bPhoto').onclick = () => { S.photo = !S.photo; store.set('photo', S.photo); $('bPhoto').classList.toggle('on', S.photo); for (const T of [...TILES.values()]) if (T.state === 'ready') unloadTile(T); rebuildAggregates(true); if (!S.photo) clearSatDetail(); else { updateSatDetail(true); updateFarSat(); } groundUV(); };
 $('bPhoto').classList.toggle('on', S.photo);
 $('bLabels').onclick = () => { S.labels = !S.labels; $('bLabels').classList.toggle('on', S.labels); updateLabels(); };
 $('bGfx').onclick = () => { S.gfx = S.gfx === 'high' ? 'low' : 'high'; store.set('gfx', S.gfx); applyGfx(); tip(S.gfx === 'high' ? 'High graphics: shadows, glow, more traffic' : 'Fast graphics: smoother on slower devices', 2000); };
@@ -1687,7 +1780,7 @@ $('fFree').onclick = endRace;
 $('fShare').onclick = () => { const r = S.route, u = location.href.split('#')[0] + `#race=${r.startLL.map(n => n.toFixed(5))},${r.destLL.map(n => n.toFixed(5))},${S.veh},${r.lastResult.toFixed(1)}`; $('shareurl').value = u; $('sharebox').classList.remove('hidden'); $('shareurl').select(); try { navigator.clipboard.writeText(u).then(() => tip('Link copied!'), () => { }); } catch (e) { } };
 
 /* ================= START ================= */
-buildMaterials(); bridgeMatSide(); lifeMaterials(); makeClouds(); TEX.ground.repeat.set(1000, 1000); ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000, 200, 200), terrPatch(MAT.ground)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; scene.add(ground); makePlayer(); resize(); applyTime(); applyGfx(); requestAnimationFrame(frame);
+buildMaterials(); bridgeMatSide(); lifeMaterials(); makeClouds(); MAT.ground.userData.terrN = true; Object.assign(MAT.ground, { polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }); { const L = gridLines(-4000, 4000, -2000, 2000); ground = new THREE.Mesh(gridGeo(L, L, (x, z) => [x / 8, -z / 8]), terrPatch(MAT.ground)); } ground.position.y = -.25; ground.receiveShadow = true; scene.add(ground); makePlayer(); resize(); applyTime(); applyGfx(); requestAnimationFrame(frame);
 window.__HR = { get INSIDE() { return INSIDE; }, get LIFE() { return LIFE; }, S, W, AI, scene, loadArea, TILES, crash: (v) => crash(v, null), get CR() { return CR; }, toW: (lon, lat) => toW(lon, lat), toLL: (x, z) => toLL(x, z), get O() { return O; }, makeHuman, poseWalk, makeCar, makeBike, heightAt, tip, hooks: FRAME_HOOKS, get player() { return player; }, setChar: c => { S.char = c; store.set('char', c); $('bChar').textContent = c === 'male' ? 'Me: Man' : 'Me: Woman'; } };
 (async () => {
   const h = location.hash; let m;
