@@ -23,7 +23,7 @@ const ROAD = { // width (m), drivable by AI, marking style, layer order
   track: [4, 0, 'dirt', 2], pedestrian: [6, 0, 'paving', 2], footway: [2.5, 0, 'paving', 1], path: [2, 0, 'dirt', 1], cycleway: [2.5, 0, 'cycle', 1], steps: [2, 0, 'paving', 1], bridleway: [2, 0, 'dirt', 1]
 };
 const SIGKIND = { traffic_signals: 'Signal', stop: 'STOP', give_way: 'Give way', crossing: 'Crossing', level_crossing: 'Rail crossing' };
-const POI_COL = { building: '#9aa4b2', tree: '#3f9b3a', water: '#38bdf8', park: '#4ade80', forest: '#15803d', temple: '#f97316', market: '#eab308', place: '#ffffff', library: '#2563eb', cinema: '#db2777', bus_station: '#0ea5e9', marketplace: '#eab308', community_centre: '#94a3b8', stadium: '#22c55e', sports_centre: '#22c55e', historic: '#a16207', tourism: '#db2777', office: '#64748b', hospital: '#e8251a', clinic: '#e8251a', pharmacy: '#16a34a', doctors: '#e8251a', fuel: '#f59e0b', school: '#2563eb', college: '#2563eb', university: '#2563eb', place_of_worship: '#9333ea', restaurant: '#ea580c', cafe: '#ea580c', fast_food: '#ea580c', bank: '#0891b2', atm: '#0891b2', police: '#1e40af', shop: '#d97706', hotel: '#db2777' };
+const POI_COL = { building: '#9aa4b2', bridge: '#e2e8f0', river: '#38bdf8', tree: '#3f9b3a', water: '#38bdf8', park: '#4ade80', forest: '#15803d', temple: '#f97316', market: '#eab308', place: '#ffffff', library: '#2563eb', cinema: '#db2777', bus_station: '#0ea5e9', marketplace: '#eab308', community_centre: '#94a3b8', stadium: '#22c55e', sports_centre: '#22c55e', historic: '#a16207', tourism: '#db2777', office: '#64748b', hospital: '#e8251a', clinic: '#e8251a', pharmacy: '#16a34a', doctors: '#e8251a', fuel: '#f59e0b', school: '#2563eb', college: '#2563eb', university: '#2563eb', place_of_worship: '#9333ea', restaurant: '#ea580c', cafe: '#ea580c', fast_food: '#ea580c', bank: '#0891b2', atm: '#0891b2', police: '#1e40af', shop: '#d97706', hotel: '#db2777' };
 // Countries that drive on the LEFT (rough boxes: lon1,lat1,lon2,lat2)
 const LEFT = [[-11, 49.8, 2, 61], [68, 6, 97.3, 35.7], [60.8, 23.6, 77.8, 37.1], [129, 30, 146, 46], [112, -44, 154, -10], [166, -47.5, 179, -34], [16, -35, 33, -17], [29, -12, 42, 5], [97.3, 5.6, 105.7, 20.5], [95, -11, 141, 5], [99.5, 1, 104.5, 7.5], [113.8, 22.1, 114.5, 22.6]];
 
@@ -222,7 +222,7 @@ function tileQuery(so, we, no, ea) {
 way["highway"]${a};way["building"]${a};
 way["landuse"~"^(grass|park|forest|meadow|recreation_ground|village_green|cemetery|farmland|orchard)$"]${a};
 way["leisure"]${a};way["natural"~"^(water|wood|grassland|scrub)$"]${a};
-way["waterway"~"^(river|canal|stream)$"]${a};way["railway"="rail"]${a};
+way["waterway"~"^(river|canal|stream|drain)$"]${a};relation["natural"="water"]${a};relation["water"]${a};relation["building"]${a};relation["landuse"="reservoir"]${a};way["railway"="rail"]${a};
 node["natural"="tree"]${a};node["highway"~"^(traffic_signals|stop|give_way|crossing)$"]${a};node["railway"="level_crossing"]${a};
 node["amenity"]${a};node["shop"]${a};node["tourism"]${a};node["leisure"]${a};node["historic"]${a};node["office"]["name"]${a};node["place"]${a};node["highway"="street_lamp"]${a};
 way["amenity"]${a};way["shop"]${a};way["tourism"]${a};way["historic"]${a};way["water"]${a};way["landuse"~"^(reservoir|basin)$"]${a};
@@ -246,7 +246,7 @@ async function satPlane(cLon, cLat, radius, z, maxTiles, onProg, bbox) {
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.userData.sat = true;
   const nw = tileLL(x0, y0, z), se = tileLL(x1 + 1, y1 + 1, z), [wx, nz] = toW(nw[0], nw[1]), [ex, sz] = toW(se[0], se[1]);
   const geo = new THREE.PlaneGeometry(ex - wx, sz - nz); geo.rotateX(-Math.PI / 2); geo.translate((wx + ex) / 2, 0, (nz + sz) / 2);
-  return { geo, tex, cx: (wx + ex) / 2, cz: (nz + sz) / 2 };
+  return { geo, tex, cx: (wx + ex) / 2, cz: (nz + sz) / 2, wx, ex, nz, sz };
 }
 let satDetail = null, satBusy = false;
 function satMesh(p, y, off) { const m = new THREE.Mesh(p.geo, new THREE.MeshStandardMaterial({ map: p.tex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: off, polygonOffsetUnits: off })); m.position.y = y; m.receiveShadow = true; return m; }
@@ -302,7 +302,7 @@ function flatPoly(ring, y, uvScale) {
   tris.forEach(t => idx.push(t[0], t[1], t[2]));
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx); fixUp(g); return g;
 }
-function walls(ring, h, color) {
+function walls(ring, h, color, base = 0) {
   // ensure counter-clockwise when seen from above (so normals point outward)
   let area = 0; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; }
   const r = area > 0 ? ring.slice().reverse() : ring;
@@ -310,8 +310,8 @@ function walls(ring, h, color) {
   for (let i = 0; i < r.length; i++) {
     const a = r[i], b = r[(i + 1) % r.length], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz); if (L < .05) continue;
     const nx = -dz / L, nz = dx / L, k = pos.length / 3, u0 = acc / 14, u1 = (acc + L) / 14, v1 = h / 12.8; acc += L;
-    pos.push(a[0], 0, a[1], b[0], 0, b[1], b[0], h, b[1], a[0], h, a[1]);
-    uv.push(u0, 0, u1, 0, u1, v1, u0, v1);
+    pos.push(a[0], base, a[1], b[0], base, b[1], b[0], h, b[1], a[0], h, a[1]);
+    uv.push(u0, base / 12.8, u1, base / 12.8, u1, v1, u0, v1);
     for (let j = 0; j < 4; j++) { nor.push(nx, 0, nz); col.push(color.r, color.g, color.b); }
     idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
   }
@@ -329,7 +329,7 @@ function buildingHeight(t, id, area) {
   if (/commercial|office|hotel|retail/.test(b)) return 10 + r * 25 + (area > 2000 ? 15 : 0);
   if (/industrial|warehouse/.test(b)) return 7 + r * 5;
   if (/hospital/.test(b)) return 18 + r * 12;
-  return 5 + r * 9 + Math.min(12, area / 400);
+  return area < 60 ? 3.5 + r * 2.5 : area < 250 ? 6 + r * 5 : 7 + r * 8 + Math.min(14, area / 400);
 }
 function facadeKind(t, h, id) {
   const b = t.building || '', r = hash(id + 7);
@@ -344,9 +344,9 @@ const TINTS = ['#ffffff', '#f3ece0', '#e9eef2', '#f4e6d8', '#e8e2d0', '#dfe8df',
 function bridgeHeights(pts, t) {
   const n = pts.length, hs = new Array(n).fill(0);
   if (t.bridge && t.bridge !== 'no') {
-    const H = Math.max(5, (parseInt(t.layer) || 1) * 6.5);
     const cum = [0]; for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    const L = cum[n - 1], ramp = Math.min(45, L / 2.2);
+    const L = cum[n - 1], lay = Math.max(1, parseInt(t.layer) || 1);
+    const H = Math.min(lay * 7, Math.max(2.2, L * .11)) + (lay > 1 ? (lay - 1) * 2 : 0), ramp = Math.min(40, L * .3);
     for (let i = 0; i < n; i++) hs[i] = H * Math.min(1, cum[i] / ramp, (L - cum[i]) / ramp);
     // keep ends at H if the way is short (bridge pieces usually connect to ramps)
   }
@@ -355,9 +355,11 @@ function bridgeHeights(pts, t) {
 
 async function buildTile(T, data, sat) {
   const first = !S.running;
-  const bigTrees = [], roadGeo = {}, sideGeo = [], bridgeGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], lampPts = [], hospitals = [];
+  const bigTrees = [], roadGeo = {}, sideGeo = [], bridgeGeo = [], railGeoB = [], roofSat = [], pitchGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], lampPts = [], hospitals = [];
   const els = data.elements; let done = 0; const nodeUse = new Map();
   const ways = els.filter(e => e.type === 'way' && e.geometry && e.geometry.length > 1);
+  for (const r of els) if (r.type === 'relation' && r.members) relRings(r).forEach((g, k) => ways.push({ type: 'way', id: 'r' + r.id + '_' + k, geometry: g, tags: r.tags || {} }));
+  const riverSeen = new Set();
   const pt = g => toW(g.lon, g.lat);
   for (const w of ways) {
     const t = w.tags || {}, P = w.geometry.map(pt);
@@ -374,8 +376,11 @@ async function buildTile(T, data, sat) {
       const g = ribbon(P, hs, wd, 12, y); if (g) (roadGeo[style] = roadGeo[style] || []).push(g);
       if (!sat && drive && !isB && t.highway !== 'service') { const sw = ribbon(P, null, wd + 5, 6, .02); if (sw) sideGeo.push(sw); }
       if (isB) { // bridge deck, sides and pillars
-        for (const s of [-1, 1]) bridgeGeo.push(bridgeSide(P, hs, wd, s));
-        let acc = 0; for (let i = 1; i < P.length; i++) { const L = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); acc += L; if (acc > 22 && hs[i] > 3) { acc = 0; pillarM.push([P[i][0], P[i][1], hs[i]]); } }
+        for (const s of [-1, 1]) { bridgeGeo.push(bridgeSide(P, hs, wd, s, -1.3, .95)); railGeoB.push(bridgeSide(P, hs, wd + .2, s, .95, 1.15)); }
+        const under = ribbon(P, hs.map(h => h - 1.3), wd + .5, 8, 0); if (under) bridgeGeo.push(under);
+        let mi = 0, mh = 0; hs.forEach((h, i) => { if (h > mh) { mh = h; mi = i; } });
+        const bn = t['bridge:name'] || t['name:en'] || t.name; T.pois.push({ x: P[mi][0], z: P[mi][1], y: mh + 4.5, kind: 'bridge', name: bn ? (/bridge|pul|setu|pool/i.test(bn) ? bn : bn + ' (bridge)') : 'Bridge' });
+        let acc = 0; for (let i = 1; i < P.length; i++) { const L = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); acc += L; if (acc > 18 && hs[i] > 2.2) { acc = 0; pillarM.push([P[i][0], P[i][1], hs[i]]); } }
       }
       if (style !== 'dirt' && style !== 'paving' && w.nodes && w.nodes.length === P.length) w.nodes.forEach((id, i) => { const u = nodeUse.get(id); if (u) { u.n++; u.w = Math.max(u.w, wd); u.y = Math.max(u.y, hs[i] + y); } else nodeUse.set(id, { n: 1, w: wd, y: hs[i] + y, p: P[i] }); });
       const name = t['name:en'] || t.name || '', loc = t['name:en'] && t.name && t.name !== t['name:en'] ? t.name : '';
@@ -385,18 +390,27 @@ async function buildTile(T, data, sat) {
       continue;
     }
     if (t.railway === 'rail') { const g = ribbon(P, null, 3, 4, .03); if (g) railGeo.push(g); continue; }
-    if (t.waterway) { const g = ribbon(P, null, t.waterway === 'river' ? 16 : t.waterway === 'canal' ? 10 : 3, 30, .025); if (g) waterGeo.push(g); continue; }
+    if (t.waterway) {
+      const wdw = parseFloat(t.width) > 0 ? parseFloat(t.width) : t.waterway === 'river' ? 16 : t.waterway === 'canal' ? 10 : t.waterway === 'drain' ? 2 : 3;
+      const g = ribbon(P, null, wdw, 30, .025); if (g) waterGeo.push(g);
+      const nm = t['name:en'] || t.name; if (nm && P.length > 1) { const m = P[Math.floor(P.length / 2)], key = nm + '|' + Math.round(m[0] / 250) + ',' + Math.round(m[1] / 250); if (!riverSeen.has(key)) { riverSeen.add(key); T.pois.push({ x: m[0], z: m[1], y: 3, kind: 'river', name: nm + (/river|nadi|khola|canal|stream|creek|brook/i.test(nm) ? '' : ' (' + t.waterway + ')') }); } }
+      continue;
+    }
     const closed = P.length > 3 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < .5;
     if (!closed) continue;
     const ring = P.slice(0, -1);
     if (t.building) {
       let area = 0; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; } area = Math.abs(area / 2);
       if (area < 8) continue;
-      const h = buildingHeight(t, w.id, area), kind = facadeKind(t, h, w.id), tint = new THREE.Color(TINTS[Math.floor(hash(w.id + 3) * TINTS.length)]).convertSRGBToLinear();
-      const solid = !/^(roof|carport|canopy|bridge|construction|ruins|no|transportation|grandstand|shelter)$/.test(t.building) && !(parseFloat(t.layer) > 0) && !t.min_height && !t['building:min_level'];
-      if (!solid) { try { roofGeo.push(flatPoly(ring, Math.min(h, 5), 8)); } catch (e) { } continue; }
-      (wallGeo[kind] = wallGeo[kind] || []).push(walls(ring, h, tint));
-      try { roofGeo.push(flatPoly(ring, h, 8)); } catch (e) { }
+      const h = buildingHeight(t, w.id, area), kind = facadeKind(t, h, w.id), tint = tagColor(t['building:colour']) || new THREE.Color(TINTS[Math.floor(hash(w.id + 3) * TINTS.length)]).convertSRGBToLinear();
+      const base = parseFloat(t.min_height) > 0 ? parseFloat(t.min_height) : parseFloat(t['building:min_level']) > 0 ? parseFloat(t['building:min_level']) * 3.2 : 0;
+      const solid = !/^(roof|carport|canopy|bridge|construction|ruins|no|transportation|grandstand|shelter)$/.test(t.building) && !(parseFloat(t.layer) > 0 && !base) && h - base > 1.5;
+      if (!solid) { try { (sat ? roofSat : roofGeo).push(flatPoly(ring, Math.min(h, 5), 8)); } catch (e) { } continue; }
+      const shape = t['roof:shape'] || '', pitched = /^(gabled|hipped|pyramidal|half-hipped|gambrel|mansard|dome|onion|round|cone)$/.test(shape) && area < 3000;
+      const rh = pitched ? Math.min(h - base - 2, parseFloat(t['roof:height']) || (t['roof:levels'] ? parseFloat(t['roof:levels']) * 2.8 : Math.min(5, Math.sqrt(area) * .3))) : 0;
+      (wallGeo[kind] = wallGeo[kind] || []).push(walls(ring, h - Math.max(0, rh), tint, base));
+      if (pitched && rh > .5) pitchGeo.push(pitchRoof(ring, h - rh, rh, tagColor(t['roof:colour']) || new THREE.Color(/dome|onion/.test(shape) ? '#d9b44a' : '#9c4a32').convertSRGBToLinear()));
+      else try { (sat ? roofSat : roofGeo).push(flatPoly(ring, h, 8)); } catch (e) { }
       let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
       const b = { ring, bb: [x0, z0, x1, z1], h }; gridAdd(W.bgrid, x0, z0, x1, z1, b); T.blds.push(b);
       if (kind === 'hosp' || t.amenity === 'hospital') hospitals.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, h, name: t['name:en'] || t.name || 'Hospital' });
@@ -441,9 +455,15 @@ async function buildTile(T, data, sat) {
   for (let i = treePts.length - 1; i >= 0; i--) { const p = treePts[i], nr = nearestSeg(p[0], p[1]); if ((nr && nr.e < 1.8) || buildingAt(p[0], p[1]) > 0) treePts.splice(i, 1); }
   add(railGeo, new THREE.MeshStandardMaterial({ color: 0x6b5a4a, roughness: 1 }));
   for (const s in roadGeo) add(roadGeo[s], MAT['road_' + s]);
-  add(bridgeGeo, MAT.concrete, { cs: true });
+  add(bridgeGeo, MAT.concrete, { cs: true }); add(railGeoB, MAT.bridgeRail);
   for (const k in wallGeo) add(wallGeo[k], FACADE[k], { cs: true });
   add(roofGeo, MAT.roof, { cs: false });
+  add(pitchGeo, MAT.pitch, { cs: true });
+  if (roofSat.length) { // real rooftops: the satellite photo is laid on each flat roof
+    const k = (sat.ex - sat.wx), q = (sat.sz - sat.nz);
+    for (const g of roofSat) { const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) - sat.wx) / k, 1 - (p.getZ(i) - sat.nz) / q); }
+    add(roofSat, new THREE.MeshStandardMaterial({ map: sat.tex, roughness: .9, metalness: 0 }), { cs: false });
+  }
   // trees
   const tp = treePts.slice(0, S.gfx === 'high' ? 12000 : 5000);
   if (tp.length) {
@@ -482,18 +502,41 @@ async function buildTile(T, data, sat) {
   for (const h of hospitals) { const cr = makeCross(); cr.position.set(h.x, h.h + 4, h.z); T.group.add(cr); T.pois.push({ x: h.x, z: h.z, y: h.h + 9, kind: 'hospital', name: h.name, big: true }); }
   buildSignals(T); buildLabels(T);
 }
-function bridgeSide(P, hs, wd, s) {
+// join the outer members of a multipolygon relation into closed rings (big lakes, rivers, buildings)
+function relRings(r) {
+  const parts = r.members.filter(m => m.type === 'way' && m.geometry && m.geometry.length > 1 && m.role !== 'inner').map(m => m.geometry.filter(Boolean));
+  const eq = (a, b) => Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lon - b.lon) < 1e-7, rings = [];
+  while (parts.length) {
+    let ring = parts.shift().slice(), guard = 0;
+    while (!eq(ring[0], ring[ring.length - 1]) && guard++ < 500) {
+      const end = ring[ring.length - 1]; let found = -1, rev = false;
+      for (let i = 0; i < parts.length; i++) { const q = parts[i]; if (eq(q[0], end)) { found = i; break; } if (eq(q[q.length - 1], end)) { found = i; rev = true; break; } }
+      if (found < 0) break; const q = parts.splice(found, 1)[0]; ring = ring.concat((rev ? q.slice().reverse() : q).slice(1));
+    }
+    if (ring.length > 3 && eq(ring[0], ring[ring.length - 1])) rings.push(ring);
+  }
+  return rings;
+}
+function tagColor(v) { if (!v) return null; try { const c = new THREE.Color(); c.setStyle(String(v).trim().replace(/_/g, ''), THREE.SRGBColorSpace); return c.convertSRGBToLinear(); } catch (e) { return null; } }
+// sloped roof: a fan from the middle of the house up to its ridge
+function pitchRoof(ring, y, rh, color) {
+  let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); cx /= ring.length; cz /= ring.length;
+  const pos = [], uv = [], col = [];
+  for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; pos.push(a[0], y, a[1], b[0], y, b[1], cx, y + rh, cz); uv.push(0, 0, 1, 0, .5, 1); for (let j = 0; j < 3; j++) col.push(color.r, color.g, color.b); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
+}
+function bridgeSide(P, hs, wd, s, y0 = -1.2, y1 = 1.0) {
   const pos = [], idx = [], nor = [], uv = [];
   for (let i = 0; i < P.length; i++) {
     const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)]; let tx = b[0] - a[0], tz = b[1] - a[1]; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
     const nx = -tz * s, nz = tx * s, x = P[i][0] + nx * (wd / 2 + .25), z = P[i][1] + nz * (wd / 2 + .25), y = hs[i];
-    pos.push(x, y - 1.2, z, x, y + 1.0, z); nor.push(nx, 0, nz, nx, 0, nz); uv.push(i, 0, i, 1);
+    pos.push(x, y + y0, z, x, y + y1, z); nor.push(nx, 0, nz, nx, 0, nz); uv.push(i, 0, i, 1);
     if (i < P.length - 1) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
   return g;
 }
-const bridgeMatSide = () => { MAT.concrete.side = THREE.DoubleSide; };
+const bridgeMatSide = () => { MAT.concrete.side = THREE.DoubleSide; MAT.pitch = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, side: THREE.DoubleSide }); MAT.bridgeRail = new THREE.MeshStandardMaterial({ color: 0xf2c94c, emissive: 0x4a3500, roughness: .4, metalness: .3, side: THREE.DoubleSide }); };
 function makeCross() { const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: 0xe8251a, emissive: 0xe8251a, emissiveIntensity: .6 }); g.add(new THREE.Mesh(new THREE.BoxGeometry(6, 2, .6), m), new THREE.Mesh(new THREE.BoxGeometry(2, 6, .6), m)); const g2 = g.clone(); g2.rotation.y = Math.PI / 2; const o = new THREE.Group(); o.add(g, g2); return o; }
 function inPoly(x, z, r) { let ins = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, zi] = r[i], [xj, zj] = r[j]; if (((zi > z) !== (zj > z)) && (x < (xj - xi) * (z - zi) / (zj - zi) + xi)) ins = !ins; } return ins; }
 function disposeGroup(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map && o.material.map.userData.sat) { o.material.map.dispose(); o.material.dispose(); } }); }
@@ -564,6 +607,7 @@ function updateSignals(dt) {
   if (ahead) { w.classList.remove('hidden'); w.querySelector('span').innerHTML = (ahead.kind === 'traffic_signals' ? `<i style="background:#${LC[ahead.light].toString(16).padStart(6, '0')}"></i>` : '') + SIGKIND[ahead.kind] + '<br>' + Math.round(ad) + ' m'; } else w.classList.add('hidden');
 }
 function judge(s, d, rel) {
+  if (S.walk) return;
   const st = s.state, kmh = Math.abs(S.speed) * 3.6;
   if (d < 16) { if (!st.near) { st.near = true; st.min = kmh; st.lightIn = s.light; st.app = rel < 60; } st.min = Math.min(st.min, kmh); return; }
   if (st.near && d > 24) {
@@ -751,7 +795,7 @@ function updateAI(dt) {
     // bump with player
     const pdx = a.mesh.position.x - S.pos.x, pdz = a.mesh.position.z - S.pos.z;
     const along = Math.abs(pdx * fx + pdz * fz), side = Math.abs(pdx * fz - pdz * fx);
-    if (along < a.len / 2 + (S.veh === 'car' ? 2.1 : .9) && side < (S.veh === 'car' ? 1.85 : 1.1) && Math.abs(a.mesh.position.y - S.y) < 2) { if (Math.abs(S.speed) > 3) { penal(3, 'Crash! Keep a safe distance from other vehicles.'); beep(90, .3); crash(Math.abs(S.speed), a); } S.speed *= -.3; S.pos.x -= pdx * .15; S.pos.z -= pdz * .15; a.v = 0; }
+    if (along < a.len / 2 + (S.walk ? .5 : S.veh === 'car' ? 2.1 : .9) && side < (S.walk ? 1.1 : S.veh === 'car' ? 1.85 : 1.1) && Math.abs(a.mesh.position.y - S.y) < 2) { if (Math.abs(S.speed) > 3) { penal(3, 'Crash! Keep a safe distance from other vehicles.'); beep(90, .3); crash(Math.abs(S.speed), a); } S.speed *= -.3; S.pos.x -= pdx * .15; S.pos.z -= pdz * .15; a.v = 0; }
   }
   if (Math.random() < .2) spawnAI();
 }
@@ -763,11 +807,12 @@ function beep(fr, len) { if (!AC || !soundOn) return; const o = AC.createOscilla
 
 /* ================= INPUT ================= */
 const KM = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'hb' };
-addEventListener('keydown', e => { audio(); if (KM[e.code]) { S.keys[KM[e.code]] = true; e.preventDefault(); } if (e.code === 'KeyR') resetToRoad(); if (e.code === 'KeyC') $('bCam').click(); if (e.code === 'KeyH') horn(); if (e.code === 'KeyL') $('bLabels').click(); if (e.code === 'KeyN') $('bTime').click(); });
-addEventListener('keyup', e => { if (KM[e.code]) S.keys[KM[e.code]] = false; });
+addEventListener('keydown', e => { audio(); if (KM[e.code]) { S.keys[KM[e.code]] = true; e.preventDefault(); } if (e.code === 'KeyR') resetToRoad(); if (e.code === 'KeyC') $('bCam').click(); if (e.code === 'KeyH') horn(); if (e.code === 'KeyF' || e.code === 'KeyE') toggleWalk(); if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') S.keys.run = true; if (e.code === 'KeyL') $('bLabels').click(); if (e.code === 'KeyN') $('bTime').click(); });
+addEventListener('keyup', e => { if (KM[e.code]) S.keys[KM[e.code]] = false; if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') S.keys.run = false; });
 document.querySelectorAll('#touch button').forEach(b => { const k = b.dataset.k; b.addEventListener('pointerdown', e => { audio(); S.keys[k] = true; b.setPointerCapture(e.pointerId); }); ['pointerup', 'pointercancel', 'pointerleave'].forEach(v => b.addEventListener(v, () => S.keys[k] = false)); });
 function horn() { if (S.veh === 'car') { beep(330, .35); beep(415, .35); } else { beep(1800, .12); setTimeout(() => beep(1800, .25), 150); } }
 function resetToRoad() {
+  if (S.walk) getIn();
   repairLamps();
   if (S.route) { const c = S.route.pts; let bi = 0, bd = 1e9; c.forEach((p, i) => { const d = Math.hypot(p[0] - S.pos.x, p[1] - S.pos.z); if (d < bd) { bd = d; bi = i; } }); const n = c[Math.min(bi + 1, c.length - 1)]; S.pos.set(c[bi][0], 0, c[bi][1]); S.heading = hdgOf(n[0] - c[bi][0], n[1] - c[bi][1]); S.speed = 0; S.y = heightAt(S.pos.x, S.pos.z, 0); return; }
   snapToRoad();
@@ -785,6 +830,7 @@ function snapToRoad(prefDrive = true) {
 
 /* ================= PHYSICS ================= */
 function physics(dt) {
+  if (S.walk) return walkPhysics(dt);
   const v = VEH[S.veh], k = S.keys, max = v.max * (S.onRoad ? 1 : v.offroad);
   if (k.up) S.speed += v.acc * dt * (S.speed < 0 ? 3 : Math.max(.12, 1 - S.speed / max));
   else if (k.down) { S.speed > .4 ? S.speed -= v.brk * dt : S.speed = Math.max(-v.rev, S.speed - v.acc * .6 * dt); }
@@ -811,7 +857,7 @@ function physics(dt) {
 let camShake = 0; const camPos = new THREE.Vector3(), look = new THREE.Vector3();
 function updateCamera(dt) {
   const fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R), sp = Math.abs(S.speed);
-  const cfg = S.veh === 'car' ? { chase: [7.8 + sp * .07, 3.1], far: [16, 7], hood: [-.4, 1.25] } : { chase: [4.2, 2.0], far: [10, 5], hood: [-.1, 1.75] };
+  const cfg = S.walk ? { chase: [3.6, 1.9], far: [8, 4.5], hood: [.2, 1.62] } : S.veh === 'car' ? { chase: [7.8 + sp * .07, 3.1], far: [16, 7], hood: [-.4, 1.25] } : { chase: [4.2, 2.0], far: [10, 5], hood: [-.1, 1.75] };
   const [back, up] = cfg[S.cam];
   const want = new THREE.Vector3(S.pos.x - fx * back, S.y + up, S.pos.z - fz * back);
   if (S.cam === 'hood') camPos.copy(want); else camPos.lerp(want, 1 - Math.exp(-dt * 7));
@@ -1025,11 +1071,58 @@ async function loadArea(lat, lon) {
 }
 async function waitTile(x, z, ms) { const t0 = performance.now(); while (!tileReadyAt(x, z) && performance.now() - t0 < ms) await sleep(200); }
 
+/* ================= ON FOOT: get out of the car or cycle and walk ================= */
+S.walk = false; S.char = store.get('char', 'male'); let parked = null;
+function makeHuman(gender) {
+  const g = new THREE.Group(), f = gender === 'female', P = {};
+  const skin = new THREE.MeshStandardMaterial({ color: [0xc68a5b, 0xe0ac7e, 0x8d5a3b][Math.floor(Math.random() * 3)], roughness: .7 });
+  const top = new THREE.MeshStandardMaterial({ color: f ? 0xd6336c : 0x2f6fde, roughness: .8 }), pants = new THREE.MeshStandardMaterial({ color: f ? 0x3b2a5a : 0x2b2f3a, roughness: .85 }), shoe = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: .6 }), hairM = new THREE.MeshStandardMaterial({ color: 0x1b1310, roughness: .9 });
+  const limb = (r1, r2, L, m) => { const geo = new THREE.CylinderGeometry(r1, r2, L, 10); geo.translate(0, -L / 2, 0); const mm = new THREE.Mesh(geo, m); mm.castShadow = true; return mm; };
+  for (const sd of [-1, 1]) { const hip = new THREE.Group(); hip.position.set(sd * .11, .92, 0); const leg = limb(.085, .065, .88, pants); hip.add(leg); const sh = new THREE.Mesh(new THREE.BoxGeometry(.11, .07, .25), shoe); sh.position.set(0, -.88, -.05); hip.add(sh); g.add(hip); P[sd < 0 ? 'legL' : 'legR'] = hip; }
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(f ? .17 : .2, f ? .2 : .16, .62, 14), top); torso.position.y = 1.24; torso.castShadow = true; g.add(torso);
+  if (f) { const skirt = new THREE.Mesh(new THREE.CylinderGeometry(.19, .3, .36, 14), pants); skirt.position.y = .86; g.add(skirt); }
+  for (const sd of [-1, 1]) { const sh = new THREE.Group(); sh.position.set(sd * (f ? .22 : .26), 1.5, 0); sh.add(limb(.055, .045, .62, top)); const hand = new THREE.Mesh(new THREE.SphereGeometry(.055, 8, 6), skin); hand.position.y = -.65; sh.add(hand); g.add(sh); P[sd < 0 ? 'armL' : 'armR'] = sh; }
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(.06, .07, .1, 8), skin); neck.position.y = 1.6; g.add(neck);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.13, 16, 12), skin); head.scale.set(1, 1.15, 1.05); head.position.y = 1.75; head.castShadow = true; g.add(head);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(.14, 16, 10, 0, Math.PI * 2, 0, Math.PI * .55), hairM); hair.position.set(0, 1.77, .01); hair.scale.set(1, 1.1, 1.08); g.add(hair);
+  if (f) { const back = new THREE.Mesh(new THREE.BoxGeometry(.26, .4, .08), hairM); back.position.set(0, 1.6, .12); g.add(back); }
+  g.add(shadowBlob(.7, .7)); g.parts = P; return g;
+}
+function walkAnim(h, dt) {
+  const P = h.parts, sp = Math.abs(S.speed); S.stride = (S.stride || 0) + dt * sp * 3.4; const a = Math.sin(S.stride) * Math.min(.7, sp * .28);
+  P.legL.rotation.x = a; P.legR.rotation.x = -a; P.armL.rotation.x = -a * .8; P.armR.rotation.x = a * .8;
+}
+function walkPhysics(dt) {
+  const k = S.keys, want = k.up ? (k.run || k.hb ? 5.2 : 1.9) : k.down ? -1.2 : 0;
+  S.speed += Math.max(-8 * dt, Math.min(8 * dt, want - S.speed));
+  S.heading = (S.heading + ((k.right ? 1 : 0) - (k.left ? 1 : 0)) * 150 * dt + 360) % 360;
+  const fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R), nx = S.pos.x + fx * S.speed * dt, nz = S.pos.z + fz * S.speed * dt;
+  if (!hitBuilding(nx + fx * .3 * Math.sign(S.speed || 1), nz + fz * .3 * Math.sign(S.speed || 1))) { S.pos.x = nx; S.pos.z = nz; } else S.speed = 0;
+  const gh = heightAt(S.pos.x, S.pos.z, S.y); S.y += (gh - S.y) * Math.min(1, dt * 10); S.onRoad = true; S.offT = 0;
+  if (parked) { const d = Math.hypot(parked.position.x - S.pos.x, parked.position.z - S.pos.z); $('bWalk').textContent = d < 5 ? (S.veh === 'car' ? 'Get in car (F)' : 'Get on cycle (F)') : 'Back to ' + (S.veh === 'car' ? 'car' : 'cycle') + ' ' + Math.round(d) + ' m'; }
+}
+function toggleWalk() {
+  if (S.route) { tip('Finish or end the race first.'); return; }
+  if (!S.walk) {
+    if (Math.abs(S.speed) > 2) { tip('Stop first, then get out.'); return; }
+    parked = player; parked.position.set(S.pos.x, S.y + .02, S.pos.z); parked.rotation.set(0, -S.heading * D2R, 0);
+    const rx = Math.cos(S.heading * D2R), rz = Math.sin(S.heading * D2R), side = (S.veh === 'car' ? 1.9 : 1) * (S.leftHand ? 1 : -1);
+    player = makeHuman(S.char); scene.add(player); S.pos.x += rx * side; S.pos.z += rz * side; S.speed = 0; S.walk = true;
+    $('bWalk').classList.add('on'); tip('You are walking. W to walk, Shift to run. Come back and press F to get in.', 3600);
+  } else {
+    const d = Math.hypot(parked.position.x - S.pos.x, parked.position.z - S.pos.z);
+    if (d > 5) { tip(`Your ${S.veh === 'car' ? 'car' : 'cycle'} is ${Math.round(d)} m away. Walk back to it, or press R to jump back in.`); return; }
+    getIn();
+  }
+}
+function getIn() { if (!parked) return; scene.remove(player); player = parked; S.pos.x = parked.position.x; S.pos.z = parked.position.z; S.heading = -parked.rotation.y / D2R; parked = null; S.walk = false; S.speed = 0; $('bWalk').classList.remove('on'); $('bWalk').textContent = 'Get out (F)'; }
+
 /* ================= CRASH REPLAY (slow motion) ================= */
 const REC = []; let CR = null, crashCool = 0; const FX = [];
 S.replay = store.get('replay', true);
 function recordFrame(dt) { REC.push({ x: S.pos.x, z: S.pos.z, y: S.y, h: S.heading, st: S.steer, v: S.speed, dt }); let T = 0; for (let i = REC.length - 1; i >= 0; i--) { T += REC[i].dt; if (T > .9) { REC.splice(0, i); break; } } }
 function crash(speed, other) {
+  if (S.walk) return;
   if (CR || crashCool > 0 || speed < 8 || !S.replay || S.countdown) return;
   crashCool = 4;
   CR = { t: 0, buf: REC.slice(), i: 0, acc: 0, hit: false, end: S.pos.clone(), endH: S.heading, endY: S.y, endV: S.speed, speed, other, orbit: Math.random() < .5 ? 1 : -1 };
@@ -1098,23 +1191,24 @@ function frame(now) {
   updateFX(gdt);
   // player model
   player.position.set(S.pos.x, S.y + .02, S.pos.z); player.rotation.y = -S.heading * D2R;
-  const ud = player.parts; ud.wheels.forEach(w => w.parts.spin.rotation.x -= S.speed * gdt / (S.veh === 'car' ? .36 : .37));
+  const ud = player.parts; if (S.walk) { walkAnim(player, gdt); } else { ud.wheels.forEach(w => w.parts.spin.rotation.x -= S.speed * gdt / (S.veh === 'car' ? .36 : .37));
   ud.front.forEach(w => w.rotation.y = -S.steer * .45);
   if (S.veh === 'car') { player.rotation.z = S.steer * Math.min(1, Math.abs(S.speed) / 20) * .04; ud.tl.emissiveIntensity = S.keys.down ? 4 : (S.time === 'day' ? .6 : 2); }
-  else { pedal += (S.keys.up ? Math.max(4, S.speed * 2.2) : Math.abs(S.speed) * 1.2) * dt; animateBike(player, pedal); player.rotation.z = -S.steer * Math.min(1, Math.abs(S.speed) / 6) * .22; }
+  else { pedal += (S.keys.up ? Math.max(4, S.speed * 2.2) : Math.abs(S.speed) * 1.2) * dt; animateBike(player, pedal); player.rotation.z = -S.steer * Math.min(1, Math.abs(S.speed) / 6) * .22; } }
   ground.position.x = Math.round(S.pos.x / 800) * 800; ground.position.z = Math.round(S.pos.z / 800) * 800; streamTiles(dt);
   if (!CR) updateCamera(dt); hud(dt); drawMini(); if ((S.satT = (S.satT || 0) + dt) > 2) { S.satT = 0; updateSatDetail(); }
-  if (engG) { engG.gain.setTargetAtTime(soundOn && S.veh === 'car' ? .045 : 0, AC.currentTime, .1); eng.frequency.setTargetAtTime(48 + Math.abs(S.speed) * 5 + (S.keys.up ? 18 : 0), AC.currentTime, .08); }
+  if (engG) { engG.gain.setTargetAtTime(soundOn && S.veh === 'car' && !S.walk ? .045 : 0, AC.currentTime, .1); eng.frequency.setTargetAtTime(48 + Math.abs(S.speed) * 5 + (S.keys.up ? 18 : 0), AC.currentTime, .08); }
   if (S.gfx === 'high') composer.render(); else renderer.render(scene, camera);
 }
 
 /* ================= BUTTONS ================= */
 $('bWorld').onclick = () => { location.href = 'index.html'; };
 $('bFly').onclick = () => { const [lon, lat] = toLL(S.pos.x, S.pos.z); location.href = `fly.html#p=${lat.toFixed(6)},${lon.toFixed(6)},jet`; };
-$('vCar').onclick = () => { S.veh = 'car'; store.set('veh', 'car'); makePlayer(); if (S.route) tip('Vehicle changes apply to the next race.'); };
-$('vBike').onclick = () => { S.veh = 'bike'; store.set('veh', 'bike'); makePlayer(); if (S.route) tip('Vehicle changes apply to the next race.'); };
+$('vCar').onclick = () => { if (S.walk) getIn(); S.veh = 'car'; store.set('veh', 'car'); makePlayer(); if (S.route) tip('Vehicle changes apply to the next race.'); };
+$('vBike').onclick = () => { if (S.walk) getIn(); S.veh = 'bike'; store.set('veh', 'bike'); makePlayer(); if (S.route) tip('Vehicle changes apply to the next race.'); };
 const nextMini = () => setMini(MINI_MODES[(MINI_MODES.indexOf(S.mini) + 1) % MINI_MODES.length]); $('mini').onclick = nextMini; $('miniMode').onclick = nextMini; setMini(S.mini);
-$('bRace').onclick = () => startRace(); $('bFree').onclick = endRace;
+$('bRace').onclick = () => { if (S.walk) getIn(); startRace(); };
+$('bWalk').onclick = toggleWalk; $('bChar').onclick = () => { S.char = S.char === 'male' ? 'female' : 'male'; store.set('char', S.char); $('bChar').textContent = S.char === 'male' ? 'Me: Man' : 'Me: Woman'; if (S.walk) { const p = player.position.clone(); scene.remove(player); player = makeHuman(S.char); scene.add(player); } }; $('bChar').textContent = S.char === 'male' ? 'Me: Man' : 'Me: Woman'; $('bFree').onclick = endRace;
 $('bCam').onclick = () => { S.cam = S.cam === 'chase' ? 'far' : S.cam === 'far' ? 'hood' : 'chase'; tip({ chase: 'Chase camera', far: 'High camera: see more of the area', hood: 'Driver view' }[S.cam], 1300); };
 $('bTime').onclick = () => { S.time = S.time === 'day' ? 'sunset' : S.time === 'sunset' ? 'night' : 'day'; store.set('time', S.time); applyTime(); };
 $('bPhoto').onclick = () => { S.photo = !S.photo; store.set('photo', S.photo); $('bPhoto').classList.toggle('on', S.photo); for (const T of [...TILES.values()]) if (T.state === 'ready') unloadTile(T); rebuildAggregates(true); if (!S.photo && satDetail) { world.remove(satDetail); satDetail = null; } else updateSatDetail(true); };
