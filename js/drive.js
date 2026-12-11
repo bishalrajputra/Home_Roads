@@ -19,8 +19,8 @@ const VEH = {
 const ROAD = { // width (m), drivable by AI, marking style, layer order
   motorway: [16, 1, 'hw', 9], trunk: [14, 1, 'hw', 8], primary: [12, 1, 'major', 7], secondary: [11, 1, 'major', 6], tertiary: [9.5, 1, 'major', 5],
   motorway_link: [7, 1, 'minor', 5], trunk_link: [7, 1, 'minor', 5], primary_link: [7, 1, 'minor', 5], secondary_link: [7, 1, 'minor', 5], tertiary_link: [7, 1, 'minor', 5],
-  unclassified: [7.5, 1, 'minor', 4], residential: [7.5, 1, 'minor', 4], living_street: [6, 0, 'minor', 3], service: [5, 0, 'minor', 3], road: [7, 0, 'minor', 3],
-  track: [4, 0, 'dirt', 2], pedestrian: [6, 0, 'paving', 2], footway: [2.5, 0, 'paving', 1], path: [2, 0, 'dirt', 1], cycleway: [2.5, 0, 'cycle', 1], steps: [2, 0, 'paving', 1], bridleway: [2, 0, 'dirt', 1]
+  unclassified: [6, 1, 'minor', 4], residential: [6, 1, 'minor', 4], living_street: [5, 0, 'minor', 3], service: [4, 0, 'minor', 3], road: [6, 0, 'minor', 3],
+  track: [3, 0, 'dirt', 2], pedestrian: [5, 0, 'paving', 2], footway: [1.8, 0, 'paving', 1], path: [1.4, 0, 'dirt', 1], cycleway: [2, 0, 'cycle', 1], steps: [1.6, 0, 'paving', 1], bridleway: [1.6, 0, 'dirt', 1], corridor: [1.5, 0, 'paving', 1]
 };
 const SIGKIND = { traffic_signals: 'Signal', stop: 'STOP', give_way: 'Give way', crossing: 'Crossing', level_crossing: 'Rail crossing' };
 const POI_COL = { building: '#9aa4b2', bridge: '#e2e8f0', river: '#38bdf8', tree: '#3f9b3a', water: '#38bdf8', park: '#4ade80', forest: '#15803d', temple: '#f97316', market: '#eab308', place: '#ffffff', library: '#2563eb', cinema: '#db2777', bus_station: '#0ea5e9', marketplace: '#eab308', community_centre: '#94a3b8', stadium: '#22c55e', sports_centre: '#22c55e', historic: '#a16207', tourism: '#db2777', office: '#64748b', hospital: '#e8251a', clinic: '#e8251a', pharmacy: '#16a34a', doctors: '#e8251a', fuel: '#f59e0b', school: '#2563eb', college: '#2563eb', university: '#2563eb', place_of_worship: '#9333ea', restaurant: '#ea580c', cafe: '#ea580c', fast_food: '#ea580c', bank: '#0891b2', atm: '#0891b2', police: '#1e40af', shop: '#d97706', hotel: '#db2777' };
@@ -228,6 +228,74 @@ node["amenity"]${a};node["shop"]${a};node["tourism"]${a};node["leisure"]${a};nod
 way["amenity"]${a};way["shop"]${a};way["tourism"]${a};way["historic"]${a};way["water"]${a};way["landuse"~"^(reservoir|basin)$"]${a};
 );out body geom qt;`;
 }
+/* ================= TERRAIN: real hills and valleys (free AWS Terrain Tiles) ================= */
+const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/', DEMZ = 13, TER_N = 512, TER_SIZE = 12000;
+const TER = { data: null, x0: 0, z0: 0, e0: null, tex: null, busy: null, cx: 1e9, cz: 1e9 };
+const terrU = { terrTex: { value: null }, terrOrig: { value: new THREE.Vector2() }, terrSize: { value: TER_SIZE }, terrN: { value: TER_N }, terrOn: { value: 0 } };
+function terrainE(x, z) {
+  const d = TER.data; if (!d) return 0;
+  let u = (x - TER.x0) / TER_SIZE * (TER_N - 1), v = (z - TER.z0) / TER_SIZE * (TER_N - 1);
+  u = Math.max(0, Math.min(TER_N - 1.001, u)); v = Math.max(0, Math.min(TER_N - 1.001, v));
+  const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j, k = j * TER_N + i;
+  return (d[k] * (1 - fu) + d[k + 1] * fu) * (1 - fv) + (d[k + TER_N] * (1 - fu) + d[k + TER_N + 1] * fu) * fv;
+}
+const demCache = new Map();
+async function demTile(x, y) {
+  const key = x + '/' + y; if (demCache.has(key)) return demCache.get(key);
+  const pr = (async () => { try { const r = await fetch(`${DEM}${DEMZ}/${x}/${y}.png`); if (!r.ok) return null; const bm = await createImageBitmap(await r.blob()); const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, 256, 256).data; } catch (e) { return null; } })();
+  demCache.set(key, pr); return pr;
+}
+// (re)build the height grid around a point; everything in the world is lifted by it in the shaders
+async function ensureTerrain(x, z) {
+  if (TER.data && Math.abs(x - TER.cx) < TER_SIZE / 2 - 3500 && Math.abs(z - TER.cz) < TER_SIZE / 2 - 3500) return;
+  if (TER.busy) return TER.busy;
+  TER.busy = (async () => {
+    const x0 = x - TER_SIZE / 2, z0 = z - TER_SIZE / 2, n = 2 ** DEMZ;
+    const tx = lon => (lon + 180) / 360 * n, ty = lat => { const s = Math.sin(lat * D2R); return (.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n; };
+    const [w, nn] = toLL(x0, z0), [e, ss] = toLL(x0 + TER_SIZE, z0 + TER_SIZE);
+    const X0 = Math.floor(tx(w)), X1 = Math.floor(tx(e)), Y0 = Math.floor(ty(nn)), Y1 = Math.floor(ty(ss));
+    const tiles = new Map(); const jobs = [];
+    for (let X = X0; X <= X1; X++) for (let Y = Y0; Y <= Y1; Y++) jobs.push(demTile(X, Y).then(d => tiles.set(X + ',' + Y, d)));
+    await Promise.all(jobs);
+    if (![...tiles.values()].some(Boolean)) { TER.busy = null; return; }
+    const px = (fx, fy) => { const X = Math.floor(fx), Y = Math.floor(fy), d = tiles.get(X + ',' + Y); if (!d) return null; const ix = Math.min(255, Math.floor((fx - X) * 256)), iy = Math.min(255, Math.floor((fy - Y) * 256)), k = (iy * 256 + ix) * 4; return d[k] * 256 + d[k + 1] + d[k + 2] / 256 - 32768; };
+    const samp = (lon, lat) => { const fx = tx(lon) - .5 / 256, fy = ty(lat) - .5 / 256, X = fx * 256, Y = fy * 256, i = Math.floor(X), j = Math.floor(Y), u = X - i, v = Y - j; const a = px(i / 256, j / 256), b = px((i + 1) / 256, j / 256), c = px(i / 256, (j + 1) / 256), d = px((i + 1) / 256, (j + 1) / 256); if (a == null || b == null || c == null || d == null) return a ?? b ?? c ?? d ?? 0; return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v; };
+    if (TER.e0 == null) TER.e0 = samp(O[0], O[1]);
+    const data = new Float32Array(TER_N * TER_N);
+    for (let j = 0; j < TER_N; j++) for (let i = 0; i < TER_N; i++) { const [lon, lat] = toLL(x0 + i / (TER_N - 1) * TER_SIZE, z0 + j / (TER_N - 1) * TER_SIZE); data[j * TER_N + i] = samp(lon, lat) - TER.e0; }
+    const tex = new THREE.DataTexture(data, TER_N, TER_N, THREE.RedFormat, THREE.FloatType); tex.needsUpdate = true;
+    if (TER.tex) TER.tex.dispose();
+    Object.assign(TER, { data, x0, z0, cx: x, cz: z, tex });
+    terrU.terrTex.value = tex; terrU.terrOrig.value.set(x0, z0); terrU.terrOn.value = 1;
+    TER.busy = null;
+  })();
+  return TER.busy;
+}
+function resetTerrain() { TER.data = null; TER.e0 = null; TER.cx = TER.cz = 1e9; terrU.terrOn.value = 0; demCache.clear(); }
+const TERR_GLSL = `uniform sampler2D terrTex; uniform vec2 terrOrig; uniform float terrSize; uniform float terrN; uniform float terrOn;
+float terrH(vec2 p) { if (terrOn < .5) return 0.; vec2 uv = clamp((p - terrOrig) / terrSize * (terrN - 1.), vec2(0.), vec2(terrN - 1.001)); ivec2 i = ivec2(floor(uv)); vec2 f = fract(uv);
+  float a = texelFetch(terrTex, i, 0).r, b = texelFetch(terrTex, i + ivec2(1, 0), 0).r, c = texelFetch(terrTex, i + ivec2(0, 1), 0).r, d = texelFetch(terrTex, i + ivec2(1, 1), 0).r; return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); }`;
+const TERR_PROJECT = `vec4 terrWP = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+terrWP = instanceMatrix * terrWP;
+#endif
+terrWP = modelMatrix * terrWP; terrWP.y += terrH(terrWP.xz);
+vec4 mvPosition = viewMatrix * terrWP; gl_Position = projectionMatrix * mvPosition;`;
+function terrPatch(m) {
+  if (!m || m.userData.terr || m.isSpriteMaterial) return m; m.userData.terr = true;
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, r) => {
+    if (prev) prev(sh, r);
+    Object.assign(sh.uniforms, terrU);
+    sh.vertexShader = TERR_GLSL + '\n' + sh.vertexShader.replace('#include <project_vertex>', TERR_PROJECT).replace('#include <worldpos_chunk>', '#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0\nvec4 worldPosition = terrWP;\n#endif');
+  };
+  const k = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : null; m.customProgramCacheKey = () => (k ? k() : '') + '|terr';
+  m.needsUpdate = true; return m;
+}
+const terrDepth = terrPatch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
+function terrGroup(g) { g.traverse(o => { if (o.isSprite) return; if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach(terrPatch); if (o.castShadow) o.customDepthMaterial = terrDepth; } }); }
+function densify(P, hs, step) { const Q = [P[0]], H = [hs ? hs[0] : 0]; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.ceil(L / step); for (let k = 1; k <= n; k++) { const t = k / n; Q.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); H.push(hs ? hs[i - 1] + (hs[i] - hs[i - 1]) * t : 0); } } return [Q, H]; }
+
 /* ================= SATELLITE GROUND (real photo of the place) ================= */
 const SAT = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
 const tileXY = (lon, lat, z) => { const n = 2 ** z; return [Math.floor((lon + 180) / 360 * n), Math.floor((1 - Math.log(Math.tan(lat * D2R) + 1 / Math.cos(lat * D2R)) / Math.PI) / 2 * n)]; };
@@ -245,7 +313,7 @@ async function satPlane(cLon, cLat, radius, z, maxTiles, onProg, bbox) {
   try { g.getImageData(0, 0, 1, 1); } catch (e) { return null; }
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.userData.sat = true;
   const nw = tileLL(x0, y0, z), se = tileLL(x1 + 1, y1 + 1, z), [wx, nz] = toW(nw[0], nw[1]), [ex, sz] = toW(se[0], se[1]);
-  const geo = new THREE.PlaneGeometry(ex - wx, sz - nz); geo.rotateX(-Math.PI / 2); geo.translate((wx + ex) / 2, 0, (nz + sz) / 2);
+  const geo = new THREE.PlaneGeometry(ex - wx, sz - nz, Math.min(96, Math.ceil((ex - wx) / 10)), Math.min(96, Math.ceil((sz - nz) / 10))); geo.rotateX(-Math.PI / 2); geo.translate((wx + ex) / 2, 0, (nz + sz) / 2);
   return { geo, tex, cx: (wx + ex) / 2, cz: (nz + sz) / 2, wx, ex, nz, sz };
 }
 let satDetail = null, satBusy = false;
@@ -257,7 +325,7 @@ async function updateSatDetail(force) {
   const p = await satPlane(lon, lat, 380, 18, 64); satBusy = false;
   if (!p || O[0] !== o[0] || O[1] !== o[1]) return;
   if (satDetail) { world.remove(satDetail); satDetail.geometry.dispose(); satDetail.material.map.dispose(); }
-  satDetail = satMesh(p, .01, -.6); satDetail.userData = { cx: p.cx, cz: p.cz }; world.add(satDetail);
+  satDetail = satMesh(p, .01, -.6); terrGroup(satDetail); satDetail.userData = { cx: p.cx, cz: p.cz }; world.add(satDetail);
 }
 
 /* ================= WORLD BUILDING ================= */
@@ -269,7 +337,8 @@ function gridAdd(map, x0, z0, x1, z1, item) { for (let gx = Math.floor(Math.min(
 function gridNear(map, x, z) { const out = new Set(); const gx = Math.floor(x / GC), gz = Math.floor(z / GC); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const l = map.get((gx + i) + ',' + (gz + j)); if (l) l.forEach(v => out.add(v)); } return out; }
 
 // ribbon along a polyline; hs = per-vertex height
-function ribbon(pts, hs, width, vScale, yOff = 0) {
+function ribbon(pts, hs, width, vScale, yOff = 0, absH = false) {
+  if (TER.data && pts.length > 1) { [pts, hs] = densify(pts, hs, 8); if (absH) hs = hs.map((h, i) => h - terrainE(pts[i][0], pts[i][1])); }
   const n = pts.length; if (n < 2) return null;
   const pos = [], uv = [], nor = [], idx = []; let acc = 0;
   for (let i = 0; i < n; i++) {
@@ -321,15 +390,20 @@ function walls(ring, h, color, base = 0) {
   return g;
 }
 function buildingHeight(t, id, area) {
-  if (t.height) { const h = parseFloat(t.height); if (h > 0) return Math.min(h, 400); }
-  if (t['building:levels']) { const l = parseFloat(t['building:levels']); if (l > 0) return l * 3.2 + 1; }
-  const b = t.building; const r = hash(id);
-  if (/house|detached|bungalow|terrace|semidetached_house|hut|shed|garage|garages|cabin|farm/.test(b)) return 4 + r * 4;
-  if (/apartments|residential|dormitory/.test(b)) return 9 + r * 16;
-  if (/commercial|office|hotel|retail/.test(b)) return 10 + r * 25 + (area > 2000 ? 15 : 0);
-  if (/industrial|warehouse/.test(b)) return 7 + r * 5;
-  if (/hospital/.test(b)) return 18 + r * 12;
-  return area < 60 ? 3.5 + r * 2.5 : area < 250 ? 6 + r * 5 : 7 + r * 8 + Math.min(14, area / 400);
+  // real data first: height in metres, or number of floors (+ roof floors)
+  const rl = parseFloat(t['roof:levels']) > 0 ? parseFloat(t['roof:levels']) * 2.6 : 0;
+  if (t.height) { const h = parseFloat(t.height); if (h > 0) return Math.min(h, 500); }
+  if (t['building:levels']) { const l = parseFloat(t['building:levels']); if (l > 0) return l * 3.1 + .6 + rl; }
+  // no data: a typical number of floors for that kind and size of building
+  const b = t.building, r = hash(id), fl = n => Math.round(n) * 3.1 + .6;
+  if (/^(shed|garage|garages|hut|cabin|kiosk|toilets|carport|service|roof|greenhouse|barn|stable|cowshed|sty)$/.test(b)) return 3 + r;
+  if (/house|detached|bungalow|semidetached_house|farm|terrace/.test(b)) return fl(1 + r * 1.6);
+  if (/apartments|residential|dormitory/.test(b)) return fl(3 + r * 3);
+  if (/commercial|office|retail|hotel/.test(b)) return fl(2 + r * 3 + (area > 3000 ? 2 : 0));
+  if (/industrial|warehouse|factory|hangar/.test(b)) return 6 + r * 4;
+  if (/hospital|school|college|university|public|civic|government/.test(b)) return fl(2 + r * 2);
+  if (/temple|church|mosque|shrine|religious/.test(b)) return 6 + r * 5;
+  return area < 50 ? fl(1) : area < 180 ? fl(1.5 + r * 1.5) : area < 700 ? fl(2.5 + r * 1.5) : fl(3 + r * 2);
 }
 function facadeKind(t, h, id) {
   const b = t.building || '', r = hash(id + 7);
@@ -367,24 +441,26 @@ async function buildTile(T, data, sat) {
     if (wayOwner.has(w.id) && wayOwner.get(w.id) !== T.key && TILES.has(wayOwner.get(w.id))) continue;
     wayOwner.set(w.id, T.key); T.owned.push(w.id);
     if (t.highway && ROAD[t.highway]) {
-      if (t.tunnel && t.tunnel !== 'no') continue;
+      if ((t.tunnel && t.tunnel !== 'no') || parseFloat(t.layer) < 0 || t.location === 'underground' || t.indoor === 'yes' || t.highway === 'corridor') continue;
       if (t.area === 'yes') continue;
       const [wd0, drive, style, layer] = ROAD[t.highway];
-      const lanes = parseInt(t.lanes) || 0, wd = t.width && parseFloat(t.width) > 1 ? parseFloat(t.width) : lanes ? Math.max(wd0 * .6, lanes * 3.3) : wd0;
-      const hs = bridgeHeights(P, t), isB = hs.some(h => h > .5);
+      const lanes = parseInt(t.lanes) || 0, wd = t.width && parseFloat(t.width) > .8 ? Math.min(40, parseFloat(t.width)) : lanes ? Math.max(wd0 * .6, lanes * 3.2) : t.service === 'alley' || t.service === 'driveway' ? 3 : wd0;
+      const hs0 = bridgeHeights(P, t), isB = hs0.some(h => h > .5);
+      let hs = hs0, hsRel = hs0;
+      if (isB) { const e0 = terrainE(P[0][0], P[0][1]), e1 = terrainE(P[P.length - 1][0], P[P.length - 1][1]); let L = 0; const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(L += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); hs = hs0.map((h, i) => h + e0 + (e1 - e0) * (L ? cum[i] / L : 0)); hsRel = hs.map((h, i) => h - terrainE(P[i][0], P[i][1])); }
       const y = .04 + layer * .006;
-      const g = ribbon(P, hs, wd, 12, y); if (g) (roadGeo[style] = roadGeo[style] || []).push(g);
+      const g = ribbon(P, isB ? hs : null, wd, 12, y, isB); if (g) (roadGeo[style] = roadGeo[style] || []).push(g);
       if (!sat && drive && !isB && t.highway !== 'service') { const sw = ribbon(P, null, wd + 5, 6, .02); if (sw) sideGeo.push(sw); }
       if (isB) { // bridge deck, sides and pillars
-        for (const s of [-1, 1]) { bridgeGeo.push(bridgeSide(P, hs, wd, s, -1.3, .95)); railGeoB.push(bridgeSide(P, hs, wd + .2, s, .95, 1.15)); }
-        const under = ribbon(P, hs.map(h => h - 1.3), wd + .5, 8, 0); if (under) bridgeGeo.push(under);
-        let mi = 0, mh = 0; hs.forEach((h, i) => { if (h > mh) { mh = h; mi = i; } });
+        for (const s of [-1, 1]) { bridgeGeo.push(bridgeSide(P, hsRel, wd, s, -1.3, .95)); railGeoB.push(bridgeSide(P, hsRel, wd + .2, s, .95, 1.15)); }
+        const under = ribbon(P, hs.map(h => h - 1.3), wd + .5, 8, 0, true); if (under) bridgeGeo.push(under);
+        let mi = 0, mh = 0; hs0.forEach((h, i) => { if (h > mh) { mh = h; mi = i; } });
         const bn = t['bridge:name'] || t['name:en'] || t.name; T.pois.push({ x: P[mi][0], z: P[mi][1], y: mh + 4.5, kind: 'bridge', name: bn ? (/bridge|pul|setu|pool/i.test(bn) ? bn : bn + ' (bridge)') : 'Bridge' });
-        let acc = 0; for (let i = 1; i < P.length; i++) { const L = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); acc += L; if (acc > 18 && hs[i] > 2.2) { acc = 0; pillarM.push([P[i][0], P[i][1], hs[i]]); } }
+        let acc = 0; for (let i = 1; i < P.length; i++) { const L = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); acc += L; if (acc > 18 && hs0[i] > 2.2) { acc = 0; pillarM.push([P[i][0], P[i][1], hsRel[i]]); } }
       }
-      if (style !== 'dirt' && style !== 'paving' && w.nodes && w.nodes.length === P.length) w.nodes.forEach((id, i) => { const u = nodeUse.get(id); if (u) { u.n++; u.w = Math.max(u.w, wd); u.y = Math.max(u.y, hs[i] + y); } else nodeUse.set(id, { n: 1, w: wd, y: hs[i] + y, p: P[i] }); });
+      if (style !== 'dirt' && style !== 'paving' && w.nodes && w.nodes.length === P.length) w.nodes.forEach((id, i) => { const u = nodeUse.get(id); if (u) { u.n++; u.w = Math.max(u.w, wd); u.y = Math.max(u.y, hsRel[i] + y); } else nodeUse.set(id, { n: 1, w: wd, y: hsRel[i] + y, p: P[i] }); });
       const name = t['name:en'] || t.name || '', loc = t['name:en'] && t.name && t.name !== t['name:en'] ? t.name : '';
-      const way = { id: w.id, t, P, hs, wd, name, loc, drive, oneway: t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.highway === 'motorway' ? 1 : t.oneway === '-1' ? -1 : 0, nodes: w.nodes || [], speed: { motorway: 25, trunk: 20, primary: 15, secondary: 13, tertiary: 12 }[t.highway] || 9 };
+      const way = { id: w.id, t, P, hs, isB, wd, name, loc, drive, oneway: t.oneway === 'yes' || t.oneway === '1' || t.junction === 'roundabout' || t.highway === 'motorway' ? 1 : t.oneway === '-1' ? -1 : 0, nodes: w.nodes || [], speed: { motorway: 25, trunk: 20, primary: 15, secondary: 13, tertiary: 12 }[t.highway] || 9 };
       for (let i = 1; i < P.length; i++) { const s = { a: P[i - 1], b: P[i], w: wd, way, i }; T.segs.push(s); gridAdd(W.grid, P[i - 1][0], P[i - 1][1], P[i][0], P[i][1], s); }
       if (drive) T.ways.push(way);
       continue;
@@ -557,7 +633,7 @@ function buildLabels(T) {
   for (const p of T.pois) {
     const { t, a } = labelTex(p.name.slice(0, 40), POI_COL[p.kind] || '#ffd23f');
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, fog: false, sizeAttenuation: false })); const h = p.big ? .05 : .034;
-    sp.scale.set(h * a, h, 1); sp.position.set(p.x, p.y, p.z); sp.userData.p = p; sp.visible = false; labelGroup.add(sp);
+    sp.scale.set(h * a, h, 1); sp.position.set(p.x, p.y + terrainE(p.x, p.z), p.z); sp.userData.p = p; sp.visible = false; labelGroup.add(sp);
   }
 }
 function updateLabels() {
@@ -628,7 +704,7 @@ function nearestSeg(x, z, pref) {
 }
 // height of the drivable surface: picks the layer closest to the current height (so you can go under or over bridges)
 function heightAt(x, z, cur) {
-  let best = 0, bd = 2.2;
+  let best = terrainE(x, z), bd = 2.2;
   for (const s of gridNear(W.grid, x, z)) {
     const hs = s.way.hs; if (!hs[s.i] && !hs[s.i - 1]) continue;
     const d = segDist(x, z, s.a[0], s.a[1], s.b[0], s.b[1]); if (d[0] > s.w / 2 + .8) continue;
@@ -767,7 +843,7 @@ function aiNext(a) {
   a.e = o.e; a.dir = o.dir; a.s = 0; return true;
 }
 const oh = o => o.dir === 1 ? hdgOf(o.e.pb[0] - o.e.pa[0], o.e.pb[1] - o.e.pa[1]) : hdgOf(o.e.pa[0] - o.e.pb[0], o.e.pa[1] - o.e.pb[1]);
-const aiPos = a => { const f = a.dir === 1 ? a.s / a.e.len : 1 - a.s / a.e.len; const [p0, p1] = [a.e.pa, a.e.pb]; return [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f, a.e.ha + (a.e.hb - a.e.ha) * f]; };
+const aiPos = a => { const f = a.dir === 1 ? a.s / a.e.len : 1 - a.s / a.e.len; const [p0, p1] = [a.e.pa, a.e.pb]; const x = p0[0] + (p1[0] - p0[0]) * f, z = p0[1] + (p1[1] - p0[1]) * f; return [x, z, a.e.ha + (a.e.hb - a.e.ha) * f + (a.e.way.isB ? 0 : terrainE(x, z))]; };
 function updateAI(dt) {
   if (!W.graph) return;
   const now = Date.now();
@@ -825,7 +901,7 @@ function snapToRoad(prefDrive = true) {
   const s = best.s; S.heading = hdgOf(s.b[0] - s.a[0], s.b[1] - s.a[1]);
   const lane = S.veh === 'car' && !s.way.oneway ? Math.min(s.w / 4, 2) * (S.leftHand ? -1 : 1) : 0, fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R);
   S.pos.set(best.x - fz * lane, 0, best.z + fx * lane); S.speed = 0;
-  S.y = s.way.hs[s.i - 1] + (s.way.hs[s.i] - s.way.hs[s.i - 1]) * best.t; return true;
+  S.y = s.way.hs[s.i - 1] + (s.way.hs[s.i] - s.way.hs[s.i - 1]) * best.t + (s.way.isB ? 0 : terrainE(S.pos.x, S.pos.z)); return true;
 }
 
 /* ================= PHYSICS ================= */
@@ -843,13 +919,14 @@ function physics(dt) {
   const fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R), d = S.speed * dt;
   const nx = S.pos.x + fx * d, nz = S.pos.z + fz * d, sg = Math.sign(S.speed) || 1;
   const nr0 = nearestSeg(S.pos.x, S.pos.z);
-  if (Math.abs(S.speed) > .2 && S.y < 1 && !(nr0 && nr0.e < .5) && hitBuilding(nx + fx * sg * (S.veh === 'car' ? 2.3 : 1), nz + fz * sg * (S.veh === 'car' ? 2.3 : 1))) {
+  if (Math.abs(S.speed) > .2 && S.y - terrainE(S.pos.x, S.pos.z) < 1 && !(nr0 && nr0.e < .5) && hitBuilding(nx + fx * sg * (S.veh === 'car' ? 2.3 : 1), nz + fz * sg * (S.veh === 'car' ? 2.3 : 1))) {
     if (Math.abs(S.speed) > 4) { penal(2, 'Bump! Watch the buildings.'); beep(90, .2); camShake = .5; crash(Math.abs(S.speed), null); }
     S.speed *= -.25; return;
   }
   S.pos.x = nx; S.pos.z = nz;
+  if (player && !S.walk) S.speed -= 9.8 * Math.sin(player.rotation.x) * dt * .7; // hills slow you down or speed you up
   const gh = heightAt(S.pos.x, S.pos.z, S.y); S.y += (gh - S.y) * Math.min(1, dt * 10);
-  const nr = nearestSeg(S.pos.x, S.pos.z), was = S.onRoad; S.onRoad = !tileReadyAt(S.pos.x, S.pos.z) || (nr ? (nr.e < 3.5 || S.y > 1) : false);
+  const nr = nearestSeg(S.pos.x, S.pos.z), was = S.onRoad; S.onRoad = !tileReadyAt(S.pos.x, S.pos.z) || (nr ? (nr.e < 3.5 || S.y - terrainE(S.pos.x, S.pos.z) > 1) : false);
   if (!S.onRoad) { S.offT += dt; if (S.offT > 2.5 && !S.offWarned) { S.offWarned = true; tip('You left the road. Press R to get back on it.', 2200); } if (S.offT > 6) { S.offT = 2.6; S.sense = Math.max(0, S.sense - 1); } } else { S.offT = 0; S.offWarned = false; }
 }
 
@@ -861,7 +938,7 @@ function updateCamera(dt) {
   const [back, up] = cfg[S.cam];
   const want = new THREE.Vector3(S.pos.x - fx * back, S.y + up, S.pos.z - fz * back);
   if (S.cam === 'hood') camPos.copy(want); else camPos.lerp(want, 1 - Math.exp(-dt * 7));
-  if (camPos.y < S.y + .8) camPos.y = S.y + .8;
+  if (camPos.y < S.y + .8) camPos.y = S.y + .8; const ce = terrainE(camPos.x, camPos.z) + 1.2; if (camPos.y < ce) camPos.y = ce;
   camera.position.copy(camPos);
   if (camShake > 0) { camera.position.x += (Math.random() - .5) * camShake; camera.position.y += (Math.random() - .5) * camShake; camShake = Math.max(0, camShake - dt * 2); }
   look.set(S.pos.x + fx * (S.cam === 'hood' ? 20 : 6), S.y + (S.cam === 'far' ? 0 : 1.2), S.pos.z + fz * (S.cam === 'hood' ? 20 : 6));
@@ -1022,9 +1099,11 @@ async function loadTile(i, j, first) {
     let sat = null;
     if (S.photo) { if (first) loadMsg('Downloading the real satellite photo…', .5); sat = await satPlane(0, 0, 0, 17, 0, first ? f => loadMsg('Downloading the real satellite photo… ' + Math.round(f * 100) + '%', .5 + f * .05) : null, [we, so, ea, no]); }
     if (!TILES.has(key)) return T;
-    if (first) loadMsg('Building the world…', .55);
+    if (first) loadMsg('Reading the real hills and valleys…', .55);
+    await ensureTerrain(i * TILE, j * TILE);
+    if (first) loadMsg('Building the world…', .56);
     await buildTile(T, data, sat);
-    world.add(T.group); T.state = 'ready';
+    terrGroup(T.group); world.add(T.group); T.state = 'ready';
     rebuildAggregates(false);
   } catch (e) { console.warn('tile', key, e); T.state = 'failed'; T.failedAt = performance.now(); T.err = e; }
   return T;
@@ -1054,7 +1133,7 @@ async function streamTiles(dt) {
 async function loadArea(lat, lon) {
   S.loading = true; S.running = false; $('loader').style.display = ''; $('lerr').textContent = ''; $('lback').classList.add('hidden');
   for (const T of [...TILES.values()]) unloadTile(T); rebuildAggregates(true);
-  O = [lon, lat];
+  O = [lon, lat]; resetTerrain();
   S.leftHand = LEFT.some(b => lon >= b[0] && lon <= b[2] && lat >= b[1] && lat <= b[3]);
   loadMsg('Downloading real streets and buildings…', .05);
   const T = await loadTile(0, 0, true);
@@ -1191,7 +1270,8 @@ function frame(now) {
   if (!CR) { if (!S.countdown && $('finish').classList.contains('hidden')) { physics(dt); recordFrame(dt); } raceTick(S.countdown ? 0 : dt); updateAI(dt); updateSignals(dt); if (CR && CR.t === 0) CR.end = S.pos.clone(); }
   updateFX(gdt);
   // player model
-  player.position.set(S.pos.x, S.y + .02, S.pos.z); player.rotation.y = -S.heading * D2R;
+  player.position.set(S.pos.x, S.y + .02, S.pos.z); player.rotation.order = 'YXZ'; player.rotation.y = -S.heading * D2R;
+  if (!S.walk) { const L = S.veh === 'car' ? 1.4 : .6, hx = Math.sin(S.heading * D2R) * L, hz = -Math.cos(S.heading * D2R) * L, pf = heightAt(S.pos.x + hx, S.pos.z + hz, S.y), pb = heightAt(S.pos.x - hx, S.pos.z - hz, S.y); player.rotation.x += (Math.atan2(pf - pb, 2 * L) - player.rotation.x) * Math.min(1, dt * 8); } else player.rotation.x = 0;
   const ud = player.parts; if (S.walk) { walkAnim(player, gdt); } else { ud.wheels.forEach(w => w.parts.spin.rotation.x -= S.speed * gdt / (S.veh === 'car' ? .36 : .37));
   ud.front.forEach(w => w.rotation.y = -S.steer * .45);
   if (S.veh === 'car') { player.rotation.z = S.steer * Math.min(1, Math.abs(S.speed) / 20) * .04; ud.tl.emissiveIntensity = S.keys.down ? 4 : (S.time === 'day' ? .6 : 2); }
@@ -1224,7 +1304,7 @@ $('fFree').onclick = endRace;
 $('fShare').onclick = () => { const r = S.route, u = location.href.split('#')[0] + `#race=${r.startLL.map(n => n.toFixed(5))},${r.destLL.map(n => n.toFixed(5))},${S.veh},${r.lastResult.toFixed(1)}`; $('shareurl').value = u; $('sharebox').classList.remove('hidden'); $('shareurl').select(); try { navigator.clipboard.writeText(u).then(() => tip('Link copied!'), () => { }); } catch (e) { } };
 
 /* ================= START ================= */
-buildMaterials(); bridgeMatSide(); TEX.ground.repeat.set(1000, 1000); ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), MAT.ground); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; scene.add(ground); makePlayer(); resize(); applyTime(); applyGfx(); requestAnimationFrame(frame);
+buildMaterials(); bridgeMatSide(); TEX.ground.repeat.set(1000, 1000); ground = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000, 200, 200), terrPatch(MAT.ground)); ground.rotation.x = -Math.PI / 2; ground.position.y = -.08; ground.receiveShadow = true; scene.add(ground); makePlayer(); resize(); applyTime(); applyGfx(); requestAnimationFrame(frame);
 window.__HR = { S, W, AI, scene, loadArea, TILES, crash: (v) => crash(v, null), get CR() { return CR; }, toW: (lon, lat) => toW(lon, lat), toLL: (x, z) => toLL(x, z), get O() { return O; }, makeHuman, makeCar, makeBike, heightAt, tip, hooks: FRAME_HOOKS, get player() { return player; }, setChar: c => { S.char = c; store.set('char', c); $('bChar').textContent = c === 'male' ? 'Me: Man' : 'Me: Woman'; } };
 (async () => {
   const h = location.hash; let m;
