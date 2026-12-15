@@ -45,8 +45,12 @@ function startTiles(key) {
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
   tiles.registerPlugin(new TilesFadePlugin());
   tiles.registerPlugin(new ReorientationPlugin({ lat: place.lat * D2R, lon: place.lon * D2R, height: 0, recenter: true }));
-  tiles.errorTarget = 6;
+  tiles.errorTarget = 4;
   tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer);
+  // the photo 3D has no light information: show it exactly as photographed (otherwise it turns dark and bluish)
+  tiles.addEventListener('load-model', ({ scene: sc }) => sc.traverse(o => { if (!o.material) return; const m = o.material; o.material = new THREE.MeshBasicMaterial({ map: m.map || null, color: m.map ? 0xffffff : (m.color || 0xcccccc), side: THREE.FrontSide }); m.dispose(); }));
+  // sharper 3D keeps arriving for a while: until the player moves, keep re-finding the ground on the newest detail
+  tiles.addEventListener('tiles-load-end', () => { if (!ground.ok || ground.moved) return; if (performance.now() - ground.t0 < 30000) { spawn(); ground.settle = 2; } });
   tiles.addEventListener('load-error', e => {
     const msg = String((e && (e.error && e.error.message)) || '');
     console.warn('tiles error', e);
@@ -61,6 +65,14 @@ const ray = new THREE.Raycaster(); const DOWN = new THREE.Vector3(0, -1, 0);
 const ground = { ok: false };
 function hitDown(x, z, fromY) { if (!tiles) return null; ray.set(new THREE.Vector3(x, fromY, z), DOWN); ray.far = 6000; ray.firstHitOnly = true; const h = ray.intersectObject(tiles.group, true)[0]; return h ? h.point.y : null; }
 function hitAhead(p, dir, dist) { if (!tiles) return false; ray.set(new THREE.Vector3(p.x, p.y + .9, p.z), dir); ray.far = dist; const h = ray.intersectObject(tiles.group, true)[0]; return !!h; }
+
+// start on open ground next to the place (not on top of the temple): the lowest nearby spot, closest to the middle
+function spawn() {
+  let best = null; for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) { const x = i * 7, z = j * 7, y = hitDown(x, z, 5000); if (y == null) continue; const sc = y + Math.hypot(x, z) * .02; if (!best || sc < best[3]) best = [x, y, z, sc]; }
+  if (!best) return false; P.pos.set(best[0], 0, best[2]); P.y = best[1]; P.vy = 0;
+  if (Math.hypot(P.pos.x, P.pos.z) > 1) { cam.yaw = Math.atan2(P.pos.x, P.pos.z); P.hdg = Math.atan2(-P.pos.x, -P.pos.z); } // look at the place
+  return true;
+}
 
 /* ---------- realistic animated person (walk / run / idle) ---------- */
 const P = { pos: new THREE.Vector3(0, 0, 0), y: 0, hdg: place.hdg || 0, speed: 0, model: null, mixer: null, act: {}, cur: null, vy: 0 };
@@ -93,10 +105,8 @@ function frame() {
   const fwd = new THREE.Vector3(-Math.sin(cam.yaw), 0, -Math.cos(cam.yaw)), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   if (!ground.ok && tiles && (groundT += dt) > .5) { groundT = 0; const g = hitDown(P.pos.x, P.pos.z, 5000); if (g != null) {
     // start on open ground next to the place (not on top of the temple): the lowest nearby spot, closest to the middle
-    let best = null; for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) { const x = i * 7, z = j * 7, y = hitDown(x, z, 5000); if (y == null) continue; const sc = y + Math.hypot(x, z) * .02; if (!best || sc < best[3]) best = [x, y, z, sc]; }
-    if (best) { P.pos.set(best[0], 0, best[2]); P.y = best[1]; } else P.y = g;
-    if (Math.hypot(P.pos.x, P.pos.z) > 1) { cam.yaw = Math.atan2(P.pos.x, P.pos.z); P.hdg = Math.atan2(-P.pos.x, -P.pos.z); } // look at the place
-    ground.ok = true; ground.settle = 6; $('loading').classList.add('hidden'); tip('Welcome to ' + place.n + '. W A S D to walk, Shift to run, drag to look around, V for the drone camera.', 5000); } }
+    if (!spawn()) P.y = g;
+    ground.ok = true; ground.settle = 6; ground.t0 = performance.now(); ground.moved = false; $('loading').classList.add('hidden'); tip('Welcome to ' + place.n + '. W A S D to walk, Shift to run, drag to look around, V for the drone camera.', 5000); } }
   if (cam.fly) {
     const sp = (keys.run ? 120 : 40) * dt, look = new THREE.Vector3(-Math.sin(cam.yaw) * Math.cos(cam.pitch), -Math.sin(cam.pitch), -Math.cos(cam.yaw) * Math.cos(cam.pitch));
     if (keys.up) cam.fp.addScaledVector(look, sp); if (keys.down) cam.fp.addScaledVector(look, -sp);
@@ -106,7 +116,7 @@ function frame() {
     if (P.model) play('Idle');
   } else if (ground.ok) {
     const mv = new THREE.Vector3(); if (keys.up) mv.add(fwd); if (keys.down) mv.sub(fwd); if (keys.left) mv.sub(right); if (keys.right) mv.add(right);
-    const moving = mv.lengthSq() > 0; const want = moving ? (keys.run ? 5.5 : 1.7) : 0;
+    const moving = mv.lengthSq() > 0; if (moving) ground.moved = true; const want = moving ? (keys.run ? 5.5 : 1.7) : 0;
     P.speed += (want - P.speed) * Math.min(1, dt * 8);
     if (moving) { mv.normalize(); const th = Math.atan2(mv.x, mv.z); let d = th - P.hdg; d = Math.atan2(Math.sin(d), Math.cos(d)); P.hdg += d * Math.min(1, dt * 10); }
     if (P.speed > .05) {
