@@ -34,14 +34,15 @@ a{color:#ffd23f}
 <div id="attr"></div>
 <div id="keybox" class="hidden"><div class="in">
   <h2>Real 3D test</h2>
-  <p>This test shows real places in photo-realistic 3D (the same 3D as Google Earth). It needs your own Google Maps key, which stays in this browser only.</p>
+  <p>This test shows real places in photo-realistic 3D (the same 3D as Google Earth). It needs a free token or key, which stays in this browser only.</p>
+  <p><b>Free, no card: Cesium ion token</b></p>
   <ol>
-    <li>Open <a href="https://console.cloud.google.com/google/maps-apis/" target="_blank" rel="noopener">Google Cloud console</a>, create a project and turn on billing (the first 1,000 visits a month are free).</li>
-    <li>Enable the <b>Map Tiles API</b>.</li>
-    <li>Create an API key. Under key restrictions, allow only your website (for example <i>bishalrajputra.github.io/*</i>) and only the Map Tiles API.</li>
-    <li>Paste the key here.</li>
+    <li>Sign up free at <a href="https://ion.cesium.com/signup" target="_blank" rel="noopener">ion.cesium.com</a> (Community plan, no credit card).</li>
+    <li>Open <b>Access Tokens</b>, copy the <b>Default</b> token (a long text starting with <i>eyJ</i>).</li>
+    <li>Paste it below.</li>
   </ol>
-  <input id="kin" placeholder="AIza…" autocomplete="off" spellcheck="false">
+  <p style="opacity:.75;font-size:13px">Or a Google Maps key (AIza…): Google Cloud console, billing on, enable the Map Tiles API, create a key limited to <i>bishalrajputra.github.io/*</i>.</p>
+  <input id="kin" placeholder="Cesium token (eyJ…) or Google key (AIza…)" autocomplete="off" spellcheck="false">
   <div id="kerr"></div>
   <button class="pri" id="ksave">Start</button>
 </div></div>

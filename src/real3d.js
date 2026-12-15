@@ -2,7 +2,7 @@
 // Build: see src/README.md (bundled into js/real3d.bundle.js with esbuild).
 import * as THREE from 'three';
 import { TilesRenderer } from '3d-tiles-renderer';
-import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
+import { CesiumIonAuthPlugin, GoogleCloudAuthPlugin, GLTFExtensionsPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -38,7 +38,9 @@ function startTiles(key) {
   if (tiles) { scene.remove(tiles.group); tiles.dispose(); }
   failed = false; ground.ok = false;
   tiles = new TilesRenderer();
-  tiles.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: key, autoRefreshToken: true }));
+  // a Google Maps key (starts with AIza) or a free Cesium ion token (long text starting eyJ), which streams the same Google 3D
+  if (/^AIza/.test(key)) tiles.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: key, autoRefreshToken: true }));
+  else tiles.registerPlugin(new CesiumIonAuthPlugin({ apiToken: key, assetId: '2275207', autoRefreshToken: true }));
   const draco = new DRACOLoader().setDecoderPath('./vendor/draco/');
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
   tiles.registerPlugin(new TilesFadePlugin());
@@ -48,7 +50,7 @@ function startTiles(key) {
   tiles.addEventListener('load-error', e => {
     const msg = String((e && (e.error && e.error.message)) || '');
     console.warn('tiles error', e);
-    if (!failed && /40[03]|key|denied|forbidden|PERMISSION|billing/i.test(msg + ' ' + (e.url || ''))) { failed = true; $('keybox').classList.remove('hidden'); $('kerr').textContent = 'Google refused the key. Check that the Map Tiles API is enabled, billing is on, and this website is allowed for the key. (' + msg.slice(0, 120) + ')'; }
+    if (!failed && /40[03]|key|denied|forbidden|PERMISSION|billing/i.test(msg + ' ' + (e.url || ''))) { failed = true; $('keybox').classList.remove('hidden'); $('kerr').textContent = (/^AIza/.test(key) ? 'Google refused the key. Check that the Map Tiles API is enabled, billing is on, and this website is allowed for the key. (' : 'Cesium ion refused the token. Check that it is copied fully and that Google Photorealistic 3D Tiles is in your ion account (Asset Depot). (') + msg.slice(0, 120) + ')'; }
   });
   scene.add(tiles.group);
   $('loading').classList.remove('hidden'); $('loading').textContent = 'Loading real 3D of ' + place.n + '…';
@@ -130,7 +132,7 @@ frame();
 $('places').innerHTML = PLACES.map((p, i) => `<button data-i="${i}">${p.n}</button>`).join('');
 $('places').querySelectorAll('button').forEach(b => b.onclick = () => goPlace(PLACES[+b.dataset.i]));
 function goPlace(p) { place = p; store.set('r3dPlace', p); P.pos.set(0, 0, 0); P.hdg = p.hdg || 0; cam.fly = false; const k = store.get('gkey', ''); if (k) startTiles(k); }
-$('ksave').onclick = () => { const k = $('kin').value.trim(); if (k.length < 20) { $('kerr').textContent = 'That does not look like a Google API key.'; return; } store.set('gkey', k); $('keybox').classList.add('hidden'); $('kerr').textContent = ''; startTiles(k); };
+$('ksave').onclick = () => { const k = $('kin').value.trim(); if (k.length < 20 || !/^(AIza|eyJ)/.test(k)) { $('kerr').textContent = 'That does not look like a Google API key (AIza…) or a Cesium ion token (eyJ…).'; return; } store.set('gkey', k); $('keybox').classList.add('hidden'); $('kerr').textContent = ''; startTiles(k); };
 $('bKey').onclick = () => { $('kin').value = store.get('gkey', ''); $('keybox').classList.remove('hidden'); };
 $('bFly').onclick = toggleFly;
 $('sform').onsubmit = async e => {
