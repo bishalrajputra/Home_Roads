@@ -2,13 +2,14 @@
 // Build: see src/README.md (bundled into js/real3d.bundle.js with esbuild).
 import * as THREE from 'three';
 import { TilesRenderer } from '3d-tiles-renderer';
-import { CesiumIonAuthPlugin, GoogleCloudAuthPlugin, GLTFExtensionsPlugin, ReorientationPlugin, TilesFadePlugin } from '3d-tiles-renderer/plugins';
+import { CesiumIonAuthPlugin, GoogleCloudAuthPlugin, GLTFExtensionsPlugin, ReorientationPlugin } from '3d-tiles-renderer/plugins';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 const $ = id => document.getElementById(id);
 const D2R = Math.PI / 180;
+const DETAIL = 3; // smaller = sharper 3D near you (the Google plugin would set 20, which stays blurry at street level)
 const store = { get(k, d) { try { const v = localStorage.getItem('hr_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('hr_' + k, JSON.stringify(v)); } catch (e) { } } };
 let tipT; function tip(m, ms = 3000) { const t = $('tip'); t.textContent = m; t.classList.add('show'); clearTimeout(tipT); tipT = setTimeout(() => t.classList.remove('show'), ms); }
 
@@ -43,9 +44,8 @@ function startTiles(key) {
   else tiles.registerPlugin(new CesiumIonAuthPlugin({ apiToken: key, assetId: '2275207', autoRefreshToken: true }));
   const draco = new DRACOLoader().setDecoderPath('./vendor/draco/');
   tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
-  tiles.registerPlugin(new TilesFadePlugin());
   tiles.registerPlugin(new ReorientationPlugin({ lat: place.lat * D2R, lon: place.lon * D2R, height: 0, recenter: true }));
-  tiles.errorTarget = 4;
+  tiles.lruCache.maxBytesSize = 0.8 * 2 ** 30; tiles.lruCache.minBytesSize = 0.6 * 2 ** 30;
   tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer);
   // the photo 3D has no light information: show it exactly as photographed (otherwise it turns dark and bluish)
   tiles.addEventListener('load-model', ({ scene: sc }) => sc.traverse(o => { if (!o.material) return; const m = o.material; o.material = new THREE.MeshBasicMaterial({ map: m.map || null, color: m.map ? 0xffffff : (m.color || 0xcccccc), side: THREE.FrontSide }); m.dispose(); }));
@@ -133,7 +133,7 @@ function frame() {
     camera.lookAt(tgt);
   } else { camera.position.set(0, 3200, 1400); camera.lookAt(0, 1300, 0); }
   if (P.mixer) P.mixer.update(dt);
-  if (tiles) { camera.updateMatrixWorld(); tiles.update(); const at = tiles.getAttributions(); $('attr').textContent = 'Google · ' + at.filter(a => a.type === 'string').map(a => a.value).join(' · ') + ' · Person: three.js / Mixamo'; }
+  if (tiles) { tiles.errorTarget = DETAIL; camera.updateMatrixWorld(); tiles.update(); const at = tiles.getAttributions(); $('attr').textContent = 'Google · ' + at.filter(a => a.type === 'string').map(a => a.value).join(' · ') + ' · Person: three.js / Mixamo'; }
   renderer.render(scene, camera);
 }
 frame();
