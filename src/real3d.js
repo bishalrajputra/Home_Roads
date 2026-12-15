@@ -29,8 +29,8 @@ renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.A
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0xbfd8ef); scene.fog = new THREE.Fog(0xbfd8ef, 900, 6000);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, .3, 30000);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x666655, 2.2));
-const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(300, 600, 200); scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8577, 1.9));
+const sun = new THREE.DirectionalLight(0xfff2dd, 1.5); sun.position.set(-300, 500, 250); scene.add(sun);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); if (tiles) tiles.setResolutionFromRenderer(camera, renderer); });
 
 /* ---------- Google photorealistic 3D tiles ---------- */
@@ -48,7 +48,9 @@ function startTiles(key) {
   tiles.lruCache.maxBytesSize = 0.8 * 2 ** 30; tiles.lruCache.minBytesSize = 0.6 * 2 ** 30;
   tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer);
   // the photo 3D has no light information: show it exactly as photographed (otherwise it turns dark and bluish)
-  tiles.addEventListener('load-model', ({ scene: sc }) => sc.traverse(o => { if (!o.material) return; const m = o.material; o.material = new THREE.MeshBasicMaterial({ map: m.map || null, color: m.map ? 0xffffff : (m.color || 0xcccccc), side: THREE.FrontSide }); m.dispose(); }));
+  // the scans come without surface directions: work them out so walls and roofs catch the sun differently (real depth),
+  // with soft light so the photo keeps its own colours
+  tiles.addEventListener('load-model', ({ scene: sc }) => sc.traverse(o => { if (!o.material) return; const m = o.material; if (o.geometry && !o.geometry.attributes.normal) o.geometry.computeVertexNormals(); o.material = new THREE.MeshLambertMaterial({ map: m.map || null, color: m.map ? 0xffffff : (m.color || 0xcccccc) }); m.dispose(); }));
   // sharper 3D keeps arriving for a while: until the player moves, keep re-finding the ground on the newest detail
   tiles.addEventListener('tiles-load-end', () => { if (!ground.ok || ground.moved) return; if (performance.now() - ground.t0 < 30000) { spawn(); ground.settle = 2; } });
   tiles.addEventListener('load-error', e => {
