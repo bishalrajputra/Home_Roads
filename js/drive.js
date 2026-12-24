@@ -7,6 +7,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 /* ================= CONFIG ================= */
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
@@ -86,11 +87,14 @@ scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x55503f, 1.0); scene.add(hemi);
 scene.fog = new THREE.Fog(0xcfdde8, 250, 1500);
 const headL = new THREE.SpotLight(0xfff2d0, 0, 90, 0.5, 0.5, 1.2); const headT = new THREE.Object3D(); scene.add(headL, headT); headL.target = headT;
-let composer, bloom;
+let composer, bloom, grade;
+// film look: a touch more colour, warm light in the morning and evening, darker corners
+const GRADE = { uniforms: { tDiffuse: { value: null }, warm: { value: 0 }, vig: { value: .32 }, sat: { value: 1.1 } }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'uniform sampler2D tDiffuse; uniform float warm, vig, sat; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(.2126, .7152, .0722)); c.rgb = mix(vec3(l), c.rgb, sat); c.rgb *= mix(vec3(1.), vec3(1.08, 1., .86), warm); vec2 d = vUv - .5; c.rgb *= 1. - vig * dot(d, d) * 1.8; gl_FragColor = c; }' };
 function setupComposer() {
   composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
   bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.5, 0.85); composer.addPass(bloom);
+  grade = new ShaderPass(GRADE); composer.addPass(grade);
   composer.addPass(new OutputPass());
 }
 setupComposer();
@@ -108,9 +112,10 @@ function applyGfx() {
 
 /* ================= TIME OF DAY ================= */
 const TIMES = {
-  day: { elev: 50, az: 140, sun: 3.0, sunC: 0xfff4e0, hemi: 1.0, exp: 0.85, fog: 0xc9d9e6, env: 1, lamps: 0, win: 0, turb: 4, ray: 1.2 },
-  sunset: { elev: 5, az: 250, sun: 2.2, sunC: 0xffa060, hemi: 0.55, exp: 0.75, fog: 0xd9a58a, env: .6, lamps: .6, win: .5, turb: 8, ray: 2.5 },
-  night: { elev: -12, az: 250, sun: 0.25, sunC: 0x8fa8ff, hemi: 0.12, exp: 0.9, fog: 0x0b1020, env: .15, lamps: 1, win: 1, turb: 2, ray: .3 }
+  day: { elev: 50, az: 140, sun: 3.2, sunC: 0xfff0d8, hemi: 0.85, hemiS: 0xcfe2f5, hemiG: 0x6a5a44, exp: 0.88, fog: 0xd3dbe0, fogN: 220, fogF: 1500, env: .55, lamps: 0, win: 0, turb: 6, ray: 1.4, warm: .25 },
+  golden: { elev: 14, az: 250, sun: 4.6, sunC: 0xffad62, hemi: 0.35, hemiS: 0xe9c19a, hemiG: 0x3e2c20, exp: 0.85, fog: 0xc99f78, fogN: 160, fogF: 1300, env: .22, lamps: 0, win: .15, turb: 8, ray: 2.4, warm: 1, bloom: .22 },
+  sunset: { elev: 5, az: 250, sun: 2.4, sunC: 0xff9a58, hemi: 0.5, hemiS: 0xe8b8a0, hemiG: 0x40302a, exp: 0.78, fog: 0xd9a08a, fogN: 120, fogF: 1000, env: .55, lamps: .6, win: .5, turb: 10, ray: 2.8, warm: 1, bloom: .35 },
+  night: { elev: -12, az: 250, sun: 0.25, sunC: 0x8fa8ff, hemi: 0.12, exp: 0.9, fog: 0x0b1020, fogN: 120, fogF: 900, env: .15, lamps: 1, win: 1, turb: 2, ray: .3, warm: 0 }
 };
 const sunDir = new THREE.Vector3();
 // where the sun really is now at a place (elevation and compass direction, degrees)
@@ -125,19 +130,20 @@ function sunNow(lat, lon, date = new Date()) {
 }
 let realSun = null;
 function applyTime() {
-  if (S.timeMode === 'real') { const [lon, lat] = O && O.length ? O : [0, 0]; realSun = sunNow(lat, lon); S.time = realSun.el > 6 ? 'day' : realSun.el > -6 ? 'sunset' : 'night'; } else { realSun = null; S.time = S.timeMode; }
+  if (S.timeMode === 'real') { const [lon, lat] = O && O.length ? O : [0, 0]; realSun = sunNow(lat, lon); S.time = realSun.el > 22 ? 'day' : realSun.el > 5 ? 'golden' : realSun.el > -6 ? 'sunset' : 'night'; } else { realSun = null; S.time = S.timeMode; }
   const t = Object.assign({}, TIMES[S.time]);
-  if (realSun && S.time !== 'night') { t.elev = S.time === 'day' ? Math.max(12, realSun.el) : Math.max(2, realSun.el + 4); t.az = 180 - realSun.az; }
+  if (realSun && S.time !== 'night') { t.elev = S.time === 'day' ? Math.max(12, realSun.el) : S.time === 'golden' ? Math.max(9, realSun.el) : Math.max(2, realSun.el + 4); t.az = 180 - realSun.az; }
   sunDir.setFromSphericalCoords(1, (90 - t.elev) * D2R, t.az * D2R);
   const u = sky.material.uniforms; u.sunPosition.value.copy(sunDir); u.turbidity.value = t.turb; u.rayleigh.value = t.ray; u.mieCoefficient.value = 0.005; u.mieDirectionalG.value = 0.8;
   sky.visible = S.time !== 'night';
   scene.background = S.time === 'night' ? new THREE.Color(0x05070d) : null;
   sun.intensity = t.sun; sun.color.setHex(t.sunC); hemi.intensity = t.hemi; renderer.toneMappingExposure = t.exp;
-  scene.fog.color.setHex(t.fog); scene.environmentIntensity = t.env;
-  MAT.lamp.emissiveIntensity = t.lamps * 4; headL.intensity = S.time === 'day' ? 0 : 60;
+  scene.fog.color.setHex(t.fog); scene.fog.near = t.fogN; scene.fog.far = t.fogF; scene.environmentIntensity = t.env;
+  if (t.hemiS) { hemi.color.setHex(t.hemiS); hemi.groundColor.setHex(t.hemiG); } grade.uniforms.warm.value = t.warm;
+  MAT.lamp.emissiveIntensity = t.lamps * 4; headL.intensity = /day|golden/.test(S.time) ? 0 : 60;
   for (const m of Object.values(FACADE)) m.emissiveIntensity = t.win * 1.0;
-  bloom.strength = S.time === 'night' ? 0.8 : 0.15; HL.forEach(m => m.emissiveIntensity = S.time === 'day' ? .25 : 3);
-  $('bTime').textContent = S.timeMode === 'real' ? 'Real time (' + { day: 'day', sunset: S.time === 'sunset' && realSun && realSun.az > 180 ? 'evening' : 'morning', night: 'night' }[S.time] + ')' : { day: 'Day', sunset: 'Sunset', night: 'Night' }[S.time];
+  bloom.strength = S.time === 'night' ? 0.8 : t.bloom || 0.15; HL.forEach(m => m.emissiveIntensity = /day|golden/.test(S.time) ? .25 : 3);
+  $('bTime').textContent = S.timeMode === 'real' ? 'Real time (' + { day: 'day', golden: 'golden hour', sunset: realSun && realSun.az > 180 ? 'evening' : 'morning', night: 'night' }[S.time] + ')' : { day: 'Day', golden: 'Golden hour', sunset: 'Sunset', night: 'Night' }[S.time];
 }
 
 /* ================= PROCEDURAL TEXTURES ================= */
@@ -160,6 +166,7 @@ function roadTex(style) {
 }
 // facades: one tile = 4 window bays x 4 floors (14 m x 12.8 m)
 function facadeTex(kind, lit) {
+  if (kind === 'newari' || kind === 'npl') return nepalFacade(kind, lit);
   const P = {
     glass: { wall: '#5c6b78', win: ['#3d5a73', '#6f8ea8'], frame: '#2a3138', full: true },
     office: { wall: '#b9b6ae', win: ['#2b3b4a', '#4f6b82'], frame: '#8a877f' },
@@ -183,6 +190,46 @@ function facadeTex(kind, lit) {
     }
   });
 }
+// Nepali walls. newari: small red bricks, dark carved wooden lattice windows, wooden bands between floors.
+// npl: the painted concrete houses of today's Kathmandu (colour comes from the building tint), with grills, slabs and little balconies.
+function nepalFacade(kind, lit) {
+  const nw = kind === 'newari';
+  return cnv(512, 512, (g, w, h) => {
+    const fh = h / 4, bays = nw ? 3 : 4, bw = w / bays;
+    if (lit) { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); }
+    else if (nw) {
+      noise(g, w, h, '#93442c', .14, 7000);
+      for (let y = 0; y < h; y += 6) { for (let x = (y / 6 % 2) * 7; x < w; x += 14) { const v = Math.random() * .16 - .08; g.fillStyle = v > 0 ? `rgba(255,200,170,${v})` : `rgba(40,10,0,${-v})`; g.fillRect(x, y, 13, 5); } g.fillStyle = 'rgba(60,40,30,.35)'; g.fillRect(0, y + 5, w, 1); }
+    } else { noise(g, w, h, '#f1ede6', .06, 4000); }
+    for (let fy = 0; fy < 4; fy++) {
+      const y = fy * fh;
+      if (!lit) { // floor band: carved wood for newari, a concrete slab edge for modern houses
+        g.fillStyle = nw ? '#3a2416' : 'rgba(0,0,0,.13)'; g.fillRect(0, y + fh - (nw ? 10 : 7), w, nw ? 10 : 7);
+        if (nw) { g.fillStyle = '#5a3a22'; for (let x = 0; x < w; x += 8) g.fillRect(x, y + fh - 9, 4, 7); }
+      }
+      for (let bx = 0; bx < bays; bx++) {
+        const x = bx * bw, wx = x + bw * (nw ? .24 : .2), ww = bw * (nw ? .52 : .6), wy = y + fh * (nw ? .2 : .22), wh = fh * (nw ? .55 : .5), on = Math.random() < .3;
+        if (lit) { if (on) { g.fillStyle = nw ? '#c98a3a' : ['#ffd98a', '#ffe9b8', '#e8f0ff'][bx % 3]; g.fillRect(wx + 4, wy + 4, ww - 8, wh - 8); if (nw) { g.strokeStyle = '#000'; g.lineWidth = 3; for (let k = -wh; k < ww; k += 9) { g.beginPath(); g.moveTo(wx + k, wy); g.lineTo(wx + k + wh, wy + wh); g.stroke(); g.beginPath(); g.moveTo(wx + k + wh, wy); g.lineTo(wx + k, wy + wh); g.stroke(); } } } continue; }
+        if (nw) {
+          g.fillStyle = '#2a170d'; g.fillRect(wx - 9, wy - 12, ww + 18, wh + 20); // heavy wooden frame
+          g.fillStyle = '#4a2d18'; g.fillRect(wx - 14, wy - 18, ww + 28, 8); g.fillRect(wx - 14, wy + wh + 6, ww + 28, 6); // lintel and sill stick out
+          g.fillStyle = '#1a0f08'; g.fillRect(wx, wy, ww, wh);
+          g.save(); g.beginPath(); g.rect(wx, wy, ww, wh); g.clip(); g.strokeStyle = '#5b3a20'; g.lineWidth = 2.2;
+          for (let k = -wh; k < ww; k += 9) { g.beginPath(); g.moveTo(wx + k, wy); g.lineTo(wx + k + wh, wy + wh); g.stroke(); g.beginPath(); g.moveTo(wx + k + wh, wy); g.lineTo(wx + k, wy + wh); g.stroke(); }
+          g.restore();
+          if (fy === 3 && bx === 1) { g.fillStyle = '#2a170d'; g.fillRect(wx - 6, wy - 4, ww + 12, wh + 4 + fh * .2); g.fillStyle = '#4b2e1a'; g.fillRect(wx + 3, wy + 4, ww / 2 - 5, wh + fh * .18 - 8); g.fillRect(wx + ww / 2 + 2, wy + 4, ww / 2 - 5, wh + fh * .18 - 8); } // a wooden door on the ground floor
+        } else {
+          const shop = fy === 3 && Math.random() < .5;
+          if (shop) { g.fillStyle = '#2c3136'; g.fillRect(x + 6, y + fh * .15, bw - 12, fh * .75); g.fillStyle = ['#c0392b', '#2e86de', '#16a085', '#f39c12'][bx % 4]; g.fillRect(x + 4, y + fh * .08, bw - 8, fh * .12); continue; }
+          g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+          const gr = g.createLinearGradient(wx, wy, wx, wy + wh); gr.addColorStop(0, '#6f8494'); gr.addColorStop(1, '#2d3a44'); g.fillStyle = gr; g.fillRect(wx, wy, ww, wh);
+          g.strokeStyle = 'rgba(40,40,40,.8)'; g.lineWidth = 2; for (let k = wx + 10; k < wx + ww; k += 12) { g.beginPath(); g.moveTo(k, wy); g.lineTo(k, wy + wh); g.stroke(); } // window grill
+          if (fy < 3 && (bx + fy) % 2 === 0) { g.fillStyle = 'rgba(70,70,70,.7)'; g.fillRect(x + bw * .1, y + fh * .74, bw * .8, 4); for (let k = x + bw * .1; k < x + bw * .9; k += 8) g.fillRect(k, y + fh * .74, 2, fh * .16); }
+        }
+      }
+    }
+  });
+}
 const TEX = {};
 const MAT = {};
 const FACADE = {};
@@ -201,13 +248,18 @@ function buildMaterials() {
   MAT.ground = std(TEX.ground, 1);
   MAT.side = std(TEX.side, .95, { polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
   MAT.roof = std(TEX.roof, .95);
+  // big worn stone slabs for squares (like Basantapur), 6 m per texture repeat
+  TEX.stone = cnv(512, 512, (g, w, h) => { noise(g, w, h, '#9d968a', .1, 5000); const rh = h / 8; for (let r = 0; r < 8; r++) { let x = -Math.random() * 60; while (x < w) { const sw = 50 + Math.random() * 60, v = Math.random() * .22 - .11; g.fillStyle = v > 0 ? `rgba(255,240,220,${v})` : `rgba(30,20,10,${-v})`; g.fillRect(x + 2, r * rh + 2, sw - 3, rh - 3); g.fillStyle = 'rgba(40,32,25,.55)'; g.fillRect(x, r * rh, sw, 2); g.fillRect(x, r * rh, 2, rh); x += sw; } } for (let i = 0; i < 400; i++) { g.fillStyle = 'rgba(0,0,0,.08)'; g.fillRect(Math.random() * w, Math.random() * h, 3 + Math.random() * 6, 1); } });
+  MAT.plaza = std(TEX.stone, .8, { polygonOffset: true, polygonOffsetFactor: -3.5, polygonOffsetUnits: -3.5 });
+  MAT.npl = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8, metalness: 0, side: THREE.DoubleSide });
+  MAT.gold = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .35, metalness: .75, envMapIntensity: 1.4 });
   MAT.water = new THREE.MeshStandardMaterial({ map: TEX.water, color: 0x8fb8cc, roughness: .08, metalness: .3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   MAT.concrete = std(TEX.side, .9, { color: 0xcfcac0 });
   MAT.trunk = new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 });
   MAT.leaf = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .9, flatShading: true });
   MAT.pole = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: .5, metalness: .6 });
   MAT.lamp = new THREE.MeshStandardMaterial({ color: 0xfff1c9, emissive: 0xffd58a, emissiveIntensity: 0 });
-  for (const k of ['glass', 'office', 'apart', 'brick', 'house', 'hosp']) FACADE[k] = new THREE.MeshStandardMaterial({ map: facadeTex(k), emissiveMap: facadeTex(k, true), emissive: 0xffffff, emissiveIntensity: 0, roughness: k === 'glass' ? .25 : .85, metalness: k === 'glass' ? .4 : 0, vertexColors: true });
+  for (const k of ['glass', 'office', 'apart', 'brick', 'house', 'hosp', 'newari', 'npl']) FACADE[k] = new THREE.MeshStandardMaterial({ map: facadeTex(k), emissiveMap: facadeTex(k, true), emissive: 0xffffff, emissiveIntensity: 0, roughness: k === 'glass' ? .25 : .85, metalness: k === 'glass' ? .4 : 0, vertexColors: true });
 }
 
 /* ================= DATA (OpenStreetMap via Overpass) ================= */
@@ -464,6 +516,7 @@ function facadeKind(t, h, id) {
   const b = t.building || '', r = hash(id + 7);
   if (b === 'hospital' || t.amenity === 'hospital' || t.healthcare) return 'hosp';
   if (h > 45) return r < .6 ? 'glass' : 'office';
+  if (inNepal() && h < 22 && !/commercial|office|industrial|warehouse|hotel/.test(b)) return r < .4 ? 'newari' : 'npl';
   if (/house|detached|terrace|bungalow|semidetached/.test(b) || h < 8) return r < .3 ? 'brick' : 'house';
   if (/commercial|office|retail/.test(b)) return r < .4 ? 'glass' : 'office';
   return r < .25 ? 'brick' : r < .8 ? 'apart' : 'office';
@@ -485,6 +538,7 @@ function bridgeHeights(pts, t) {
 async function buildTile(T, data, sat) {
   const first = !S.running;
   const bigTrees = [], roadGeo = {}, sideGeo = [], bridgeGeo = [], railGeoB = [], kerbGeo = [], roofSat = [], pitchGeo = [], pillarM = [], grassGeo = [], waterGeo = [], railGeo = [], roofGeo = [], wallGeo = {}, treePts = [], forestPts = [], lampPts = [], hospitals = [];
+  const NP = inNepal(), nplGeo = [], goldGeo = [], plazaGeo = [], plazas = [], srnd = (seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647)(T.i * 7919 + T.j * 104729 + 99991 & 0x7fffffff || 1);
   const els = data.elements; let done = 0; const nodeUse = new Map();
   const ways = els.filter(e => e.type === 'way' && e.geometry && e.geometry.length > 1);
   for (const r of els) if (r.type === 'relation' && r.members) relRings(r).forEach((g, k) => ways.push({ type: 'way', id: 'r' + r.id + '_' + k, geometry: g, tags: r.tags || {} }));
@@ -499,7 +553,7 @@ async function buildTile(T, data, sat) {
     else { wayOwner.set(w.id, T.key); T.owned.push(w.id); }
     if (t.highway && ROAD[t.highway]) {
       if ((t.tunnel && t.tunnel !== 'no') || parseFloat(t.layer) < 0 || t.location === 'underground' || t.indoor === 'yes' || t.highway === 'corridor') continue;
-      if (t.area === 'yes') continue;
+      if (t.area === 'yes') { if (/pedestrian|footway/.test(t.highway) && P.length > 3) { try { plazaGeo.push(flatPoly(P.slice(0, -1), .06, 6)); plazas.push(P.slice(0, -1)); } catch (e) { } } continue; }
       const [wd0, drive, style, layer] = ROAD[t.highway];
       const lanes = parseInt(t.lanes) || 0, wd = t.width && parseFloat(t.width) > .8 ? Math.min(40, parseFloat(t.width)) : lanes ? Math.max(wd0 * .6, lanes * 3.2) : t.service === 'alley' || t.service === 'driveway' ? 3 : wd0;
       const hs0 = bridgeHeights(P, t), isB = hs0.some(h => h > .5);
@@ -533,10 +587,21 @@ async function buildTile(T, data, sat) {
     const closed = P.length > 3 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < .5;
     if (!closed) continue;
     const ring = P.slice(0, -1);
+    if (t.place === 'square' && !t.building) { try { plazaGeo.push(flatPoly(ring, .06, 6)); plazas.push(ring); } catch (e) { } }
     if (t.building) {
       let area = 0; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; } area = Math.abs(area / 2);
       if (area < 8) continue;
-      const h = buildingHeight(t, w.id, area), kind = facadeKind(t, h, w.id), tint = tagColor(t['building:colour']) || new THREE.Color(TINTS[Math.floor(hash(w.id + 3) * TINTS.length)]).convertSRGBToLinear();
+      const tt = area < 12000 ? templeType(t) : null;
+      if (tt) { // pagodas and stupas get their own real shapes
+        const ri = ringInfo(ring); let eb = TER.data ? terrainE(ri.cx, ri.cz) : 0;
+        const G = tt === 'stupa' ? stupaGeo(ri.cx, ri.cz, Math.sqrt(area / Math.PI)) : pagodaGeo(ri.cx, ri.cz, Math.min(26, Math.max(3, Math.sqrt(area) * .92)), ri.ang, t.name + ' ' + (t['name:en'] || ''), hash(w.id + 11));
+        G.parts.forEach(g => nplGeo.push(levelB(g, eb))); G.gold.forEach(g => goldGeo.push(levelB(g, eb)));
+        let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
+        const b = { ring, bb: [x0, z0, x1, z1], h: G.h, base: 0, t, id: w.id, area }; gridAdd(W.bgrid, x0, z0, x1, z1, b); T.blds.push(b);
+        if (t.name || t['name:en']) T.pois.push({ x: ri.cx, z: ri.cz, y: G.h + 2.5, kind: 'temple', name: t['name:en'] || t.name });
+        continue;
+      }
+      const h = buildingHeight(t, w.id, area), kind = facadeKind(t, h, w.id), tint = tagColor(t['building:colour']) || (kind === 'newari' ? new THREE.Color().setScalar(.85 + hash(w.id + 5) * .3) : new THREE.Color((kind === 'npl' ? NPL_TINTS : TINTS)[Math.floor(hash(w.id + 3) * (kind === 'npl' ? NPL_TINTS : TINTS).length)]).convertSRGBToLinear());
       const base = parseFloat(t.min_height) > 0 ? parseFloat(t.min_height) : parseFloat(t['building:min_level']) > 0 ? parseFloat(t['building:min_level']) * 3.2 : 0;
       const solid = !/^(roof|carport|canopy|bridge|construction|ruins|no|transportation|grandstand|shelter)$/.test(t.building) && !(parseFloat(t.layer) > 0 && !base) && h - base > 1.5;
       if (!solid) { try { (sat ? roofSat : roofGeo).push(flatPoly(ring, Math.min(h, 5), 8)); } catch (e) { } continue; }
@@ -544,7 +609,8 @@ async function buildTile(T, data, sat) {
       const rh = pitched ? Math.min(h - base - 2, parseFloat(t['roof:height']) || (t['roof:levels'] ? parseFloat(t['roof:levels']) * 2.8 : Math.min(5, Math.sqrt(area) * .3))) : 0;
       let eb = 0; if (TER.data) { let mn = 1e9, mx = -1e9; for (const p of ring) { const e = terrainE(p[0], p[1]); mn = Math.min(mn, e); mx = Math.max(mx, e); } eb = mx - mn > h * .6 ? (mn + mx) / 2 : mn; }
       (wallGeo[kind] = wallGeo[kind] || []).push(levelB(walls(ring, h - Math.max(0, rh), tint, base), eb));
-      if (pitched && rh > .5) pitchGeo.push(levelB(pitchRoof(ring, h - rh, rh, tagColor(t['roof:colour']) || new THREE.Color(/dome|onion/.test(shape) ? '#d9b44a' : '#9c4a32').convertSRGBToLinear()), eb));
+      if (kind === 'newari' && !pitched && area < 450 && hash(w.id + 13) < .7) { const r2 = Math.min(3, Math.sqrt(area) * .28); pitchGeo.push(levelB(pitchRoof(grow(ring, .8), h - .2, r2, lin(hash(w.id + 17) < .5 ? '#6e3424' : '#5a4a3e')), eb)); }
+      else if (pitched && rh > .5) pitchGeo.push(levelB(pitchRoof(ring, h - rh, rh, tagColor(t['roof:colour']) || new THREE.Color(/dome|onion/.test(shape) ? '#d9b44a' : '#9c4a32').convertSRGBToLinear()), eb));
       else try { (sat ? roofSat : roofGeo).push(levelB(flatPoly(ring, h, 8), eb)); } catch (e) { }
       let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
       const b = { ring, bb: [x0, z0, x1, z1], h, base, t, id: w.id, area }; gridAdd(W.bgrid, x0, z0, x1, z1, b); T.blds.push(b);
@@ -582,9 +648,24 @@ async function buildTile(T, data, sat) {
       else if (/banyan|benghalensis/.test(txt)) { bigTrees.push([x, z]); T.pois.push({ x, z, y: 15, kind: 'tree', name: t['name:en'] || t.name || 'Banyan tree' }); }
       else { treePts.push([x, z, .9 + rnd() * .6]); if (t.name || t['name:en']) T.pois.push({ x, z, y: 9, kind: 'tree', name: t['name:en'] || t.name }); }
     }
+    else if (NP && t.amenity === 'place_of_worship' && templeType(t) && buildingAt(x, z) === 0 && !((nearestSeg(x, z) || { e: 9 }).e < 2.5)) { // small shrine temples mapped only as a point
+      const eb = TER.data ? terrainE(x, z) : 0, sz = 3 + hash(e.id) * 2.5, G = pagodaGeo(x, z, sz, hash(e.id + 1) * Math.PI, t.name || '', hash(e.id + 2));
+      G.parts.forEach(g => nplGeo.push(levelB(g, eb))); G.gold.forEach(g => goldGeo.push(levelB(g, eb)));
+      const rg = [[x - sz / 2, z - sz / 2], [x + sz / 2, z - sz / 2], [x + sz / 2, z + sz / 2], [x - sz / 2, z + sz / 2]], b = { ring: rg, bb: [x - sz / 2, z - sz / 2, x + sz / 2, z + sz / 2], h: G.h, base: 0, t, id: e.id, area: sz * sz }; gridAdd(W.bgrid, b.bb[0], b.bb[1], b.bb[2], b.bb[3], b); T.blds.push(b);
+      const name = t['name:en'] || t.name; if (name) T.pois.push({ x, z, y: G.h + 2.5, kind: 'temple', name });
+    }
     else if (t.highway === 'street_lamp') lampPts.push([x, z, 0, 0]);
     else if (t.highway && SIGKIND[t.highway] || t.railway === 'level_crossing') { const kind = t.railway === 'level_crossing' ? 'level_crossing' : t.highway; T.signals.push({ id: e.id, kind, x, z, phase: e.id % 25, state: {} }); }
-    else { const name = t['name:en'] || t.name; const k = poiKind(t); if (name && k) T.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
+    else { if (NP && (t.amenity === 'marketplace' || /^(clothes|convenience|general|fruit|greengrocer|gift|souvenir|kiosk|bakery|variety_store|jewelry|shoes|bag|tea|spices|craft|art|houseware|religion)$/.test(t.shop || '')) && srnd() < .8) { const nr = nearestSeg(x, z); if (nr && nr.e < 14 && nr.e > -1) { const dx = x - nr.x, dz = z - nr.z, L = Math.hypot(dx, dz) || 1, d = nr.s.w / 2 + 1.4, sx = nr.x + dx / L * d, sz = nr.z + dz / L * d; if (buildingAt(sx, sz) === 0) stallGeo(sx, sz, Math.atan2(-dx, -dz), srnd).forEach(g => nplGeo.push(levelB(g, TER.data ? terrainE(sx, sz) : 0))); } }
+      const name = t['name:en'] || t.name; const k = poiKind(t); if (name && k) T.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
+  }
+  if (NP) { // market life: stalls scattered over the stone squares and along walking streets
+    for (const ring of plazas) {
+      let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
+      const n = Math.min(24, (x1 - x0) * (z1 - z0) / 260);
+      for (let i = 0; i < n; i++) { const x = x0 + srnd() * (x1 - x0), z = z0 + srnd() * (z1 - z0); if (!inPoly(x, z, ring) || buildingAt(x, z) > 0) continue; stallGeo(x, z, srnd() * Math.PI * 2, srnd).forEach(g => nplGeo.push(levelB(g, TER.data ? terrainE(x, z) : 0))); }
+    }
+    for (const s of T.segs) { const hw = s.way.t.highway; if (!/^(pedestrian|living_street)$/.test(hw) && !(hw === 'residential' && srnd() < .15)) continue; const L = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]); for (let d = 6; d < L - 4; d += 16) { if (srnd() > .35) continue; const ux = (s.b[0] - s.a[0]) / L, uz = (s.b[1] - s.a[1]) / L, side = srnd() < .5 ? 1 : -1, o = s.w / 2 + 1.2, x = s.a[0] + ux * d - uz * o * side, z = s.a[1] + uz * d + ux * o * side; if (buildingAt(x, z) > 0) continue; stallGeo(x, z, Math.atan2(uz * side, -ux * side), srnd).forEach(g => nplGeo.push(levelB(g, TER.data ? terrainE(x, z) : 0))); } }
   }
   if (first) loadMsg('Placing roads, buildings and trees…', .92); await sleep(0);
   const add = (geos, mat, opts = {}) => {
@@ -608,6 +689,7 @@ async function buildTile(T, data, sat) {
   add(kerbGeo, MAT.kerb);
   add(roofGeo, MAT.roof, { cs: false });
   add(pitchGeo, MAT.pitch, { cs: true });
+  add(plazaGeo, MAT.plaza); add(nplGeo, MAT.npl, { cs: true }); add(goldGeo, MAT.gold, { cs: true });
   if (roofSat.length) { // real rooftops: the satellite photo is laid on each flat roof
     const k = (sat.ex - sat.wx), q = (sat.sz - sat.nz);
     for (const g of roofSat) { const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) - sat.wx) / k, 1 - (p.getZ(i) - sat.nz) / q); }
@@ -699,6 +781,76 @@ function pitchRoof(ring, y, rh, color) {
   for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; pos.push(a[0], y, a[1], b[0], y, b[1], cx, y + rh, cz); uv.push(0, 0, 1, 0, .5, 1); for (let j = 0; j < 3; j++) col.push(color.r, color.g, color.b); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
 }
+/* ================= NEPAL LOOK: Newari houses, pagoda temples, stupas, stone squares, street stalls ================= */
+const inNepal = () => O[1] > 26.2 && O[1] < 30.6 && O[0] > 79.9 && O[0] < 88.3;
+const NPL_TINTS = ['#ffffff', '#f6d9cf', '#f3e4b0', '#d7e5f0', '#dcebd0', '#f7dcc0', '#efe7f5', '#fbf3e4'];
+const lin = h => new THREE.Color(h).convertSRGBToLinear();
+// every part gets its own colour so a whole temple or stall is one merged mesh
+function colGeo(g, hex) { g = g.index ? g.toNonIndexed() : g; const c = lin(hex), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; }
+const square = (w, h, top = w) => { const g = new THREE.CylinderGeometry(top * Math.SQRT2, w * Math.SQRT2, h, 4, 1); g.rotateY(Math.PI / 4); return g; };
+function templeType(t) {
+  const n = ((t.name || '') + ' ' + (t['name:en'] || '')).toLowerCase(), b = t.building || '', rel = t.religion || '';
+  if (/stupa|chaitya|chorten/.test(b + ' ' + n) || t['tower:type'] === 'stupa' || /boudha|swayambh/.test(n)) return 'stupa';
+  if (/mosque|church|cathedral|chapel|gurudwara/.test(b + ' ' + n) || /muslim|christian|jewish|sikh/.test(rel)) return null;
+  const np = inNepal() || /hindu|buddhist/.test(rel);
+  if (!np) return null;
+  if (/temple|shrine|pagoda/.test(b) || t.amenity === 'place_of_worship' || /mandir|temple|dega|dewal|deval|bhairav|ganesh|narayan|mahadev|shiva|krishna|bhagwati|devi\b|nyatapola/.test(n)) return 'pagoda';
+  return null;
+}
+// a Nepali pagoda: stepped brick plinth, then tiers of wide tiled roofs getting smaller, a gold pinnacle on top
+function pagodaGeo(cx, cz, s, ang, name, seed) {
+  const parts = [], gold = [], nm = (name || '').toLowerCase(), r = seed;
+  const steps = /nyatapola/.test(nm) ? 5 : s > 10 ? 3 : s > 6 ? 2 : 1, tiers = /nyatapola/.test(nm) ? 5 : s > 9 ? 3 : 2;
+  let y = 0, w = s / 2;
+  for (let i = 0; i < steps; i++) { const h = Math.min(1.1, .1 * s); const g = colGeo(square(w, h), i % 2 ? '#8c3f2a' : '#9b4a32'); g.translate(0, y + h / 2, 0); parts.push(g); y += h; w *= steps > 2 ? .86 : .9; }
+  let body = w * .62; const roofC = r < .3 ? '#a87a2c' : '#3e2f27', goldRoof = r < .3;
+  for (let i = 0; i < tiers; i++) {
+    const bh = (i === 0 ? 2.6 : 1.7) * Math.max(.6, s / 10), b = colGeo(new THREE.BoxGeometry(body * 2, bh, body * 2), i === 0 ? '#8e3c28' : '#7b3423'); b.translate(0, y + bh / 2, 0); parts.push(b);
+    // carved wooden band under each roof
+    const band = colGeo(new THREE.BoxGeometry(body * 2 + .12, bh * .18, body * 2 + .12), '#3b2416'); band.translate(0, y + bh * .9, 0); parts.push(band); y += bh;
+    const eave = body * (i === 0 ? 1.75 : 1.6), rh = eave * .55, top = body * .7, roof = colGeo(square(eave, rh, top), roofC); roof.translate(0, y - rh * .25 + rh / 2, 0); (goldRoof ? gold : parts).push(roof);
+    y += rh * .75; body *= .72;
+  }
+  const cap = colGeo(new THREE.ConeGeometry(body * 1.2, body * 1.1, 4), roofC); cap.rotateY(Math.PI / 4); cap.translate(0, y + body * .55, 0); (goldRoof ? gold : parts).push(cap); y += body * 1.1;
+  const ga = colGeo(new THREE.CylinderGeometry(.05, body * .35, body * 1.4 + .6, 8), '#d6a93c'); ga.translate(0, y + (body * 1.4 + .6) / 2, 0); gold.push(ga);
+  const bl = colGeo(new THREE.SphereGeometry(body * .22 + .12, 8, 6), '#e2b84a'); bl.translate(0, y + body * .6, 0); gold.push(bl);
+  for (const g of [...parts, ...gold]) { g.rotateY(ang); g.translate(cx, 0, cz); }
+  return { parts, gold, h: y + body * 1.4 + .6 };
+}
+// a stupa: white stepped base, white dome, gold square tower with the Buddha's eyes, gold spire of 13 rings
+function stupaGeo(cx, cz, R) {
+  const parts = [], gold = []; let y = 0, w = R;
+  for (let i = 0; i < 3; i++) { const h = R * .07; const g = colGeo(square(w, h), '#efebe2'); g.translate(0, y + h / 2, 0); parts.push(g); y += h; w *= .86; }
+  const dr = w * .78, dome = colGeo(new THREE.SphereGeometry(dr, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2), '#f6f4ee'); dome.scale(1, .82, 1); dome.translate(0, y, 0); parts.push(dome); y += dr * .82 - dr * .03;
+  const hs = dr * .2, hm = colGeo(new THREE.BoxGeometry(hs * 2, hs * 1.6, hs * 2), '#d4a73a'); hm.translate(0, y + hs * .8, 0); gold.push(hm);
+  // eyes painted on all four sides
+  for (let k = 0; k < 4; k++) for (const sx of [-.45, .45]) { const e = colGeo(new THREE.BoxGeometry(hs * .45, hs * .18, .05), '#1d2a44'); e.translate(sx * hs, y + hs * .9, hs + .03); e.rotateY(k * Math.PI / 2); e.translate(0, 0, 0); parts.push(e); }
+  y += hs * 1.6;
+  const sp = colGeo(new THREE.CylinderGeometry(hs * .2, hs * .95, dr * .85, 12, 13), '#cf9f33'); sp.translate(0, y + dr * .425, 0); gold.push(sp); y += dr * .85;
+  const um = colGeo(new THREE.ConeGeometry(hs * .55, hs * .35, 12), '#e0b445'); um.translate(0, y + hs * .17, 0); gold.push(um); y += hs * .35;
+  const tp = colGeo(new THREE.SphereGeometry(hs * .14, 8, 6), '#f0c85a'); tp.translate(0, y + hs * .1, 0); gold.push(tp);
+  for (const g of [...parts, ...gold]) g.translate(cx, 0, cz);
+  return { parts, gold, h: y };
+}
+// a street stall: wooden table with goods and a bright umbrella
+const STALL_C = ['#d9442b', '#2b6cd9', '#f2b134', '#2fa36b', '#e86aa6', '#f4f1ea', '#8a3fbf', '#ff7a1a'];
+const GOODS_C = ['#e8c547', '#c0392b', '#2e86de', '#27ae60', '#f39c12', '#ecf0f1', '#8e44ad', '#d35400', '#6d4c41'];
+function stallGeo(x, z, ang, rnd) {
+  const out = [];
+  const tb = colGeo(new THREE.BoxGeometry(1.8, .75, 1), '#6b4a2e'); tb.translate(0, .375, 0); out.push(tb);
+  for (let i = 0; i < 4; i++) { const gw = .3 + rnd() * .2, gh = .12 + rnd() * .25, g = colGeo(new THREE.BoxGeometry(gw, gh, .35 + rnd() * .3), GOODS_C[Math.floor(rnd() * GOODS_C.length)]); g.translate(-.7 + i * .45, .75 + gh / 2, (rnd() - .5) * .3); out.push(g); }
+  const pole = colGeo(new THREE.CylinderGeometry(.03, .03, 2.3, 5), '#3a3a3a'); pole.translate(0, 1.15, -.35); out.push(pole);
+  const um = colGeo(new THREE.ConeGeometry(1.45, .5, 10, 1, true), STALL_C[Math.floor(rnd() * STALL_C.length)]); um.translate(0, 2.35, -.35); out.push(um);
+  for (const g of out) { g.rotateY(ang); g.translate(x, 0, z); }
+  return out;
+}
+function ringInfo(ring) {
+  let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); cx /= ring.length; cz /= ring.length;
+  let best = 0, ang = 0; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L > best) { best = L; ang = -Math.atan2(b[1] - a[1], b[0] - a[0]); } }
+  return { cx, cz, ang };
+}
+// the same footprint pushed outwards, for roof eaves that hang over the walls
+function grow(ring, d) { const { cx, cz } = ringInfo(ring); return ring.map(([x, z]) => { const dx = x - cx, dz = z - cz, L = Math.hypot(dx, dz) || 1; return [cx + dx * (L + d) / L, cz + dz * (L + d) / L]; }); }
 function bridgeSide(P, hs, wd, s, y0 = -1.2, y1 = 1.0) {
   const pos = [], idx = [], nor = [], uv = [];
   for (let i = 0; i < P.length; i++) {
@@ -844,7 +996,7 @@ function makeCar(color = 0xc4161c, simple = false) {
   const gs = new THREE.Shape(); gs.moveTo(-1.48, 1.02); gs.quadraticCurveTo(-.98, 1.33, -.35, 1.36); gs.lineTo(.23, 1.34); gs.quadraticCurveTo(.6, 1.27, 1.0, 1.0); gs.lineTo(-1.48, 1.02);
   const gg = new THREE.ExtrudeGeometry(gs, { depth: 1.74, bevelEnabled: true, bevelThickness: .05, bevelSize: .13, bevelSegments: 2, curveSegments: 12 }); gg.translate(0, 0, -.87); gg.rotateY(Math.PI / 2);
   body.add(new THREE.Mesh(gg, glassM));
-  const hl = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3d6, emissiveIntensity: S.time === 'day' ? .25 : 3 }); HL.push(hl);
+  const hl = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3d6, emissiveIntensity: /day|golden/.test(S.time) ? .25 : 3 }); HL.push(hl);
   const tl = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1a1a, emissiveIntensity: .8 });
   const hls = []; for (const x of [-.62, .62]) { const h = new THREE.Mesh(new THREE.BoxGeometry(.42, .12, .08), hl); h.userData.mat = hl; h.position.set(x, .72, -2.36); body.add(h); hls.push(h); const t = new THREE.Mesh(new THREE.BoxGeometry(.46, .12, .08), tl); t.position.set(x, .82, 2.3); body.add(t); }
   const grille = new THREE.Mesh(new THREE.BoxGeometry(1.0, .16, .06), chromeM); grille.position.set(0, .5, -2.36); body.add(grille);
@@ -1266,7 +1418,7 @@ async function loadArea(lat, lon) {
   loadMsg('Ready!', 1); await sleep(150);
   $('loader').style.display = 'none'; $('hud').classList.remove('hidden');
   S.loading = false; S.running = true;
-  if (S.timeMode === 'real' && S.time !== 'day') setTimeout(() => tip(S.time === 'night' ? 'It is night here right now, so you drive in the dark (real time). Change it in Settings.' : 'The sun is low here right now (real time).', 4000), 4500);
+  if (S.timeMode === 'real' && !/day|golden/.test(S.time)) setTimeout(() => tip(S.time === 'night' ? 'It is night here right now, so you drive in the dark (real time). Change it in Settings.' : 'The sun is low here right now (real time).', 4000), 4500);
   if (S.leftHand) tip('Here traffic drives on the LEFT side of the road.', 4000);
   store.set('last', { lat, lon });
 }
@@ -1758,7 +1910,7 @@ function frame(now) {
   if (!S.walk) { const L = S.veh === 'car' ? 1.4 : .6, hx = Math.sin(S.heading * D2R) * L, hz = -Math.cos(S.heading * D2R) * L, pf = heightAt(S.pos.x + hx, S.pos.z + hz, S.y), pb = heightAt(S.pos.x - hx, S.pos.z - hz, S.y); player.rotation.x += (Math.atan2(pf - pb, 2 * L) - player.rotation.x) * Math.min(1, dt * 8); } else player.rotation.x = 0;
   const ud = player.parts; if (S.walk) { walkAnim(player, gdt); } else { ud.wheels.forEach(w => w.parts.spin.rotation.x -= S.speed * gdt / (S.veh === 'car' ? .36 : .37));
   ud.front.forEach(w => w.rotation.y = -S.steer * .45);
-  if (S.veh === 'car') { player.rotation.z = S.steer * Math.min(1, Math.abs(S.speed) / 20) * .04; ud.tl.emissiveIntensity = S.keys.down ? 4 : (S.time === 'day' ? .6 : 2); }
+  if (S.veh === 'car') { player.rotation.z = S.steer * Math.min(1, Math.abs(S.speed) / 20) * .04; ud.tl.emissiveIntensity = S.keys.down ? 4 : (/day|golden/.test(S.time) ? .6 : 2); }
   else { pedal += (S.keys.up ? Math.max(4, S.speed * 2.2) : Math.abs(S.speed) * 1.2) * dt; animateBike(player, pedal); player.rotation.z = -S.steer * Math.min(1, Math.abs(S.speed) / 6) * .22; } }
   { const gx = Math.round(S.pos.x / 800) * 800, gz = Math.round(S.pos.z / 800) * 800; if (gx !== ground.position.x || gz !== ground.position.z) { ground.position.x = gx; ground.position.z = gz; groundUV(); } } streamTiles(dt);
   if (!CR) updateCamera(dt); hud(dt); updateLife(dt); updateClouds(dt); updateAct(dt); drawMini(); if ((S.satT = (S.satT || 0) + dt) > 2) { S.satT = 0; updateSatDetail(); }
@@ -1782,8 +1934,8 @@ $('gl').addEventListener('pointerdown', () => { $('setp').classList.add('hidden'
 $('bMusic').onclick = () => MUSIC.toggle(); $('bStation').onclick = () => MUSIC.next(); $('mVol').oninput = e => MUSIC.vol(e.target.value / 100); $('mVol').value = Math.round(store.get('mvol', .45) * 100); $('bChar').onclick = () => { S.char = S.char === 'male' ? 'female' : 'male'; store.set('char', S.char); $('bChar').textContent = S.char === 'male' ? 'Me: Man' : 'Me: Woman'; if (S.walk) { const p = player.position.clone(); scene.remove(player); player = makeHuman(S.char, 'walker', myLook()); scene.add(player); } }; $('bChar').textContent = S.char === 'male' ? 'Me: Man' : 'Me: Woman'; $('bFree').onclick = endRace;
 $('bCam').onclick = () => { S.cam = S.cam === 'chase' ? 'far' : S.cam === 'far' ? 'hood' : 'chase'; tip({ chase: 'Chase camera', far: 'High camera: see more of the area', hood: 'Driver view' }[S.cam], 1300); };
 { const cb = $('bCam').onclick; $('bCam').onclick = () => { cb(); $('bCam').textContent = { chase: 'Chase', far: 'High', hood: 'Driver view' }[S.cam]; }; }
-$('bTime').onclick = () => { const M = ['real', 'day', 'sunset', 'night']; S.timeMode = M[(M.indexOf(S.timeMode) + 1) % M.length]; store.set('timeMode', S.timeMode); applyTime(); tip(S.timeMode === 'real' ? 'Real time: day and night follow the real sun at this place.' : 'Time of day fixed to ' + S.timeMode + '. Press again for real time.', 2200); };
-setInterval(() => { if (S.timeMode === 'real' && S.running) { const was = S.time; applyTime(); if (was !== S.time) tip(S.time === 'night' ? 'Night is falling here.' : S.time === 'day' ? 'The sun is up here.' : 'The sun is low here.', 2500); } }, 60000);
+$('bTime').onclick = () => { const M = ['real', 'day', 'golden', 'sunset', 'night']; S.timeMode = M[(M.indexOf(S.timeMode) + 1) % M.length]; store.set('timeMode', S.timeMode); applyTime(); tip(S.timeMode === 'real' ? 'Real time: day and night follow the real sun at this place.' : 'Time of day fixed to ' + S.timeMode + '. Press again for real time.', 2200); };
+setInterval(() => { if (S.timeMode === 'real' && S.running) { const was = S.time; applyTime(); if (was !== S.time) tip(S.time === 'night' ? 'Night is falling here.' : /day|golden/.test(S.time) ? 'The sun is up here.' : 'The sun is low here.', 2500); } }, 60000);
 $('bPhoto').onclick = () => { S.photo = !S.photo; store.set('photo', S.photo); $('bPhoto').classList.toggle('on', S.photo); for (const T of [...TILES.values()]) if (T.state === 'ready') unloadTile(T); rebuildAggregates(true); if (!S.photo) clearSatDetail(); else { updateSatDetail(true); updateFarSat(); } groundUV(); };
 $('bPhoto').classList.toggle('on', S.photo);
 $('bLabels').onclick = () => { S.labels = !S.labels; $('bLabels').classList.toggle('on', S.labels); updateLabels(); };
