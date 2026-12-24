@@ -40,6 +40,10 @@ A web game where you search any place on Earth and drive a car or ride a cycle o
 - **Challenge a friend**: after a race, copy a link. Your friend races the exact same route and sees your time to beat.
 - **Mini-map** that turns with you.
 
+## Drone app (`drone/`)
+
+A separate Android app that shows a DJI Mavic 2 Pro's live camera with real place and road names on it. See [drone/README.md](drone/README.md).
+
 ## Fly mode (`fly.html`)
 
 Pick **Fly** on the menu (or **Fly here** while driving) to fly over the real Earth:
