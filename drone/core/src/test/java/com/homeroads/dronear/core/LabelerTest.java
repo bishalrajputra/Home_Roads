@@ -158,4 +158,23 @@ public class LabelerTest {
         assertEquals(2, ys.size());
         assertTrue("runs off the bottom", ys.get(0) > 1080);
     }
+
+    @Test public void roadNamesAreNeverCutByTheEdge() {
+        List<Road> grid = new ArrayList<>();
+        for (int i = -8; i <= 8; i++) {
+            grid.add(road("North and South Street " + i, 5, i * 60, -500, i * 60 + 30, 700));
+            grid.add(road("East and West Street " + i, 5, -500, i * 60, 500, i * 60 + 30));
+        }
+        Labeler l = with(Collections.<Place>emptyList(), grid);
+        int seen = 0;
+        for (int yaw = 0; yaw < 360; yaw += 15) {
+            for (Label r : run(l, pose(90, yaw, -45))) {
+                double a = Math.toRadians(r.angle);
+                double x = Math.abs(Math.cos(a)) * r.textWidth / 2, y = Math.abs(Math.sin(a)) * r.textWidth / 2;
+                assertTrue(r.textX - x >= -1 && r.textX + x <= 1921 && r.textY - y >= -1 && r.textY + y <= 1081);
+                seen++;
+            }
+        }
+        assertTrue(seen > 50);
+    }
 }

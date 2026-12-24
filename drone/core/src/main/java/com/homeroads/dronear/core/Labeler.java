@@ -233,7 +233,8 @@ public final class Labeler {
         for (Map.Entry<String, List<Anchor>> entry : anchorsByName.entrySet()) {
             Anchor before = heldAnchors.get(entry.getKey());
             Anchor best = null;
-            double bestCost = Double.MAX_VALUE, bestX = 0, bestY = 0, bestDistance = 0;
+            double bestCost = Double.MAX_VALUE, bestX = 0, bestY = 0, bestDistance = 0, bestAngle = 0;
+            double textWidth = measure.width(entry.getKey(), true) + 8 * unit;
             for (Anchor a : entry.getValue()) {
                 double e = a.east - camEast, n = a.north - camNorth;
                 double distance = Math.hypot(e, n);
@@ -247,8 +248,15 @@ public final class Labeler {
                 double off = Math.hypot(x / view.width - 0.5, y / view.height - 0.5);
                 double cost = depth * (1 + 2 * off);
                 if (a == before) cost *= 0.5;
-                if (cost < bestCost && !hidden(pose, e, n, u, distance)) {
+                if (cost >= bestCost) continue;
+                // The whole name must fit in the picture, not just its middle.
+                double angle = roadAngle(view, pose, a, camEast, camNorth, distance);
+                double halfX = Math.abs(Math.cos(Math.toRadians(angle))) * textWidth / 2;
+                double halfY = Math.abs(Math.sin(Math.toRadians(angle))) * textWidth / 2;
+                if (x < halfX || x > view.width - halfX || y < halfY || y > view.height - halfY) continue;
+                if (!hidden(pose, e, n, u, distance)) {
                     best = a;
+                    bestAngle = angle;
                     bestCost = cost;
                     bestX = x;
                     bestY = y;
@@ -262,9 +270,8 @@ public final class Labeler {
             heldAnchors.put(entry.getKey(), best);
             Candidate c = new Candidate();
             c.key = "r" + entry.getKey();
-            double angle = roadAngle(view, pose, best, camEast, camNorth, bestDistance);
-            c.label = new Label(entry.getKey(), null, best.rank, bestX, bestY, bestX, bestY, angle,
-                    bestDistance, measure.width(entry.getKey(), true) + 8 * unit);
+            c.label = new Label(entry.getKey(), null, best.rank, bestX, bestY, bestX, bestY, bestAngle,
+                    bestDistance, textWidth);
             c.score = 64 - best.rank * 5 + 20 * (1 - bestDistance / ROAD_RANGE[best.rank])
                     + (held.contains(c.key) ? HELD_BONUS : 0);
             out.add(c);

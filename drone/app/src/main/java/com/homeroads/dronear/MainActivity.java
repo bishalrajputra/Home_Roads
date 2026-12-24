@@ -291,7 +291,16 @@ public class MainActivity extends Activity implements MapStore.Listener {
         video.setSurfaceTextureListener(l);
         stage.addView(video, 0, fill());
         showFlight();
-        l.start(prefs.appKey());
+        try {
+            l.start(prefs.appKey());
+        } catch (Throwable t) {
+            // DJI's code is unpacked while the app runs, so a phone it does not suit shows up here.
+            android.util.Log.e("HomeRoadsDrone", "DJI SDK failed to start", t);
+            link = null;
+            showMenu();
+            say("The drone link cannot start", "DJI's software does not run on this phone ("
+                    + t.getClass().getSimpleName() + "). The demo still works.");
+        }
     }
 
     // --- Recording ---
