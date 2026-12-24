@@ -1,0 +1,437 @@
+{
+"version": 0.6,
+"elements": [
+{
+"type": "way",
+"id": 1,
+"geometry": [
+{
+"lat": 28.207302,
+"lon": 83.959487
+},
+{
+"lat": 28.20946,
+"lon": 83.978877
+},
+{
+"lat": 28.21,
+"lon": 83.985
+},
+{
+"lat": 28.21054,
+"lon": 83.992144
+},
+{
+"lat": 28.214497,
+"lon": 84.011534
+}
+],
+"tags": {
+"highway": "primary",
+"name": "परीक्षण राजमार्ग",
+"name:en": "Test Highway"
+}
+},
+{
+"type": "way",
+"id": 2,
+"geometry": [
+{
+"lat": 28.19651,
+"lon": 83.985
+},
+{
+"lat": 28.206403,
+"lon": 83.985204
+},
+{
+"lat": 28.21,
+"lon": 83.985
+},
+{
+"lat": 28.215396,
+"lon": 83.984592
+},
+{
+"lat": 28.225288,
+"lon": 83.984898
+}
+],
+"tags": {
+"highway": "secondary",
+"name": "Station Road"
+}
+},
+{
+"type": "way",
+"id": 3,
+"geometry": [
+{
+"lat": 28.205593,
+"lon": 83.977856
+},
+{
+"lat": 28.205953,
+"lon": 83.985
+},
+{
+"lat": 28.206403,
+"lon": 83.992144
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Lane 1"
+}
+},
+{
+"type": "way",
+"id": 4,
+"geometry": [
+{
+"lat": 28.206942,
+"lon": 83.977856
+},
+{
+"lat": 28.207302,
+"lon": 83.985
+},
+{
+"lat": 28.207752,
+"lon": 83.992144
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Lane 2"
+}
+},
+{
+"type": "way",
+"id": 5,
+"geometry": [
+{
+"lat": 28.208291,
+"lon": 83.977856
+},
+{
+"lat": 28.208651,
+"lon": 83.985
+},
+{
+"lat": 28.209101,
+"lon": 83.992144
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Lane 3"
+}
+},
+{
+"type": "way",
+"id": 6,
+"geometry": [
+{
+"lat": 28.210989,
+"lon": 83.977856
+},
+{
+"lat": 28.211349,
+"lon": 83.985
+},
+{
+"lat": 28.211799,
+"lon": 83.992144
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Lane 5"
+}
+},
+{
+"type": "way",
+"id": 7,
+"geometry": [
+{
+"lat": 28.212338,
+"lon": 83.977856
+},
+{
+"lat": 28.212698,
+"lon": 83.985
+},
+{
+"lat": 28.213148,
+"lon": 83.992144
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Lane 6"
+}
+},
+{
+"type": "way",
+"id": 8,
+"geometry": [
+{
+"lat": 28.213687,
+"lon": 83.977856
+},
+{
+"lat": 28.214047,
+"lon": 83.985
+},
+{
+"lat": 28.214497,
+"lon": 83.992144
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Lane 7"
+}
+},
+{
+"type": "way",
+"id": 9,
+"geometry": [
+{
+"lat": 28.204604,
+"lon": 83.979183
+},
+{
+"lat": 28.215396,
+"lon": 83.979387
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Cross Street 1"
+}
+},
+{
+"type": "way",
+"id": 10,
+"geometry": [
+{
+"lat": 28.204604,
+"lon": 83.981122
+},
+{
+"lat": 28.215396,
+"lon": 83.981326
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Cross Street 2"
+}
+},
+{
+"type": "way",
+"id": 11,
+"geometry": [
+{
+"lat": 28.204604,
+"lon": 83.983061
+},
+{
+"lat": 28.215396,
+"lon": 83.983265
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Cross Street 3"
+}
+},
+{
+"type": "way",
+"id": 12,
+"geometry": [
+{
+"lat": 28.204604,
+"lon": 83.986939
+},
+{
+"lat": 28.215396,
+"lon": 83.987143
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Cross Street 5"
+}
+},
+{
+"type": "way",
+"id": 13,
+"geometry": [
+{
+"lat": 28.204604,
+"lon": 83.988878
+},
+{
+"lat": 28.215396,
+"lon": 83.989082
+}
+],
+"tags": {
+"highway": "tertiary",
+"name": "Cross Street 6"
+}
+},
+{
+"type": "way",
+"id": 14,
+"geometry": [
+{
+"lat": 28.204604,
+"lon": 83.990817
+},
+{
+"lat": 28.215396,
+"lon": 83.991021
+}
+],
+"tags": {
+"highway": "residential",
+"name": "Cross Street 7"
+}
+},
+{
+"type": "node",
+"id": 15,
+"lat": 28.218094,
+"lon": 83.986531,
+"tags": {
+"name": "परीक्षण नगर",
+"place": "town",
+"name:en": "Sample Town"
+}
+},
+{
+"type": "node",
+"id": 16,
+"lat": 28.244174,
+"lon": 83.969692,
+"tags": {
+"name": "Upper Village",
+"place": "village"
+}
+},
+{
+"type": "node",
+"id": 17,
+"lat": 28.187517,
+"lon": 84.008472,
+"tags": {
+"name": "River Village",
+"place": "village"
+}
+},
+{
+"type": "node",
+"id": 18,
+"lat": 28.281946,
+"lon": 84.015616,
+"tags": {
+"name": "Sample Peak",
+"natural": "peak"
+}
+},
+{
+"type": "node",
+"id": 19,
+"lat": 28.209191,
+"lon": 83.983775,
+"tags": {
+"name": "Test Hospital",
+"amenity": "hospital"
+}
+},
+{
+"type": "node",
+"id": 20,
+"lat": 28.208651,
+"lon": 83.987653,
+"tags": {
+"name": "Sample School",
+"amenity": "school"
+}
+},
+{
+"type": "node",
+"id": 21,
+"lat": 28.211259,
+"lon": 83.985918,
+"tags": {
+"name": "Old Temple",
+"amenity": "place_of_worship"
+}
+},
+{
+"type": "node",
+"id": 22,
+"lat": 28.211529,
+"lon": 83.982142,
+"tags": {
+"name": "Central Park",
+"leisure": "park"
+}
+},
+{
+"type": "node",
+"id": 23,
+"lat": 28.20973,
+"lon": 83.985408,
+"tags": {
+"name": "Corner Bank",
+"amenity": "bank"
+}
+},
+{
+"type": "node",
+"id": 24,
+"lat": 28.21054,
+"lon": 83.984388,
+"tags": {
+"name": "Tea House",
+"amenity": "cafe"
+}
+},
+{
+"type": "node",
+"id": 25,
+"lat": 28.21018,
+"lon": 83.986225,
+"tags": {
+"name": "Book Shop",
+"shop": "books"
+}
+},
+{
+"type": "node",
+"id": 26,
+"lat": 28.20937,
+"lon": 83.980714,
+"tags": {
+"name": "Fuel Station",
+"amenity": "fuel"
+}
+},
+{
+"type": "node",
+"id": 27,
+"lat": 28.206223,
+"lon": 83.985306,
+"tags": {
+"name": "Bus Park",
+"amenity": "bus_station"
+}
+}
+]
+}
