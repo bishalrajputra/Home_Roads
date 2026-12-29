@@ -596,6 +596,7 @@ async function buildTile(T, data, sat) {
         const ri = ringInfo(ring); let eb = TER.data ? terrainE(ri.cx, ri.cz) : 0;
         const G = tt === 'stupa' ? stupaGeo(ri.cx, ri.cz, Math.sqrt(area / Math.PI)) : pagodaGeo(ri.cx, ri.cz, Math.min(26, Math.max(3, Math.sqrt(area) * .92)), ri.ang, t.name + ' ' + (t['name:en'] || ''), hash(w.id + 11));
         G.parts.forEach(g => nplGeo.push(levelB(g, eb))); G.gold.forEach(g => goldGeo.push(levelB(g, eb)));
+        if (tt === 'stupa') { const R = Math.sqrt(area / Math.PI), fl = []; for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; flagString(ri.cx, G.h * .8, ri.cz, ri.cx + Math.sin(a) * R * 1.6, 2, ri.cz + Math.cos(a) * R * 1.6, .03, fl); } fl.forEach(g => nplGeo.push(levelB(g, eb))); }
         let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
         const b = { ring, bb: [x0, z0, x1, z1], h: G.h, base: 0, t, id: w.id, area }; gridAdd(W.bgrid, x0, z0, x1, z1, b); T.blds.push(b);
         if (t.name || t['name:en']) T.pois.push({ x: ri.cx, z: ri.cz, y: G.h + 2.5, kind: 'temple', name: t['name:en'] || t.name });
@@ -667,6 +668,23 @@ async function buildTile(T, data, sat) {
     }
     for (const s of T.segs) { const hw = s.way.t.highway; if (!/^(pedestrian|living_street)$/.test(hw) && !(hw === 'residential' && srnd() < .15)) continue; const L = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]); for (let d = 6; d < L - 4; d += 16) { if (srnd() > .35) continue; const ux = (s.b[0] - s.a[0]) / L, uz = (s.b[1] - s.a[1]) / L, side = srnd() < .5 ? 1 : -1, o = s.w / 2 + 1.2, x = s.a[0] + ux * d - uz * o * side, z = s.a[1] + uz * d + ux * o * side; if (buildingAt(x, z) > 0) continue; stallGeo(x, z, Math.atan2(uz * side, -ux * side), srnd).forEach(g => nplGeo.push(levelB(g, TER.data ? terrainE(x, z) : 0))); } }
   }
+  if (NP) { // Kathmandu streets: concrete poles with a tangle of sagging wires, prayer flags across walking streets
+    const wires = [], fl = [];
+    for (const way of T.ways) {
+      if (!/^(residential|tertiary|unclassified|secondary|living_street|primary)$/.test(way.t.highway)) continue;
+      const P = way.P, side = hash(way.id) < .5 ? 1 : -1; let acc = 0, next = 6 + hash(way.id + 1) * 20, prev = null;
+      for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!L) continue; const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+        while (next <= acc + L) { const t = next - acc, o = way.wd / 2 + .9, x = a[0] + ux * t - uz * o * side, z = a[1] + uz * t + ux * o * side; next += 30;
+          if (buildingAt(x, z) > 0) { prev = null; continue; } const e = TER.data ? terrainE(x, z) : 0, pg = colGeo(new THREE.CylinderGeometry(.08, .12, 8, 6), '#a3a39c'); pg.translate(x, 4, z); nplGeo.push(levelB(pg, e));
+          const cb = colGeo(new THREE.BoxGeometry(1.2, .08, .08), '#7d7d76'); cb.rotateY(-Math.atan2(uz, ux)); cb.translate(x, 7.4, z); nplGeo.push(levelB(cb, e));
+          if (prev) { const nW = 3 + (hash(way.id + i) * 4 | 0); for (let k = 0; k < nW; k++) { const h = 7.5 - k * .32, dx = (k % 3 - 1) * .45 * -uz, dz = (k % 3 - 1) * .45 * ux; wireSag([prev[0] + dx, prev[1] + h, prev[2] + dz], [x + dx, e + h, z + dz], .02 + k * .006, wires); } }
+          prev = [x, e, z]; }
+        acc += L; }
+    }
+    for (const s of T.segs) { if (!/^(pedestrian|living_street)$/.test(s.way.t.highway) || srnd() > .5) continue; const L = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]); if (L < 8) continue; const ux = (s.b[0] - s.a[0]) / L, uz = (s.b[1] - s.a[1]) / L, mx = (s.a[0] + s.b[0]) / 2, mz = (s.a[1] + s.b[1]) / 2, o = s.w / 2 + 2.5, e = TER.data ? terrainE(mx, mz) : 0; const g0 = []; flagString(mx + uz * o, 5.6, mz - ux * o, mx - uz * o, 5.6, mz + ux * o, .04, g0); g0.forEach(g => nplGeo.push(levelB(g, e))); }
+    if (wires.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3)); const m = new THREE.LineBasicMaterial({ color: 0x1b1b1b }); m.userData.terr = true; T.group.add(new THREE.LineSegments(g, m)); }
+  }
+  if (NP && plazas.length) { NP_PLAZAS.push(...plazas); if (NP_PLAZAS.length > 300) NP_PLAZAS.splice(0, NP_PLAZAS.length - 300); }
   if (first) loadMsg('Placing roads, buildings and trees…', .92); await sleep(0);
   const add = (geos, mat, opts = {}) => {
     const buckets = new Map();
@@ -782,6 +800,7 @@ function pitchRoof(ring, y, rh, color) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
 }
 /* ================= NEPAL LOOK: Newari houses, pagoda temples, stupas, stone squares, street stalls ================= */
+const NP_PLAZAS = [];
 const inNepal = () => O[1] > 26.2 && O[1] < 30.6 && O[0] > 79.9 && O[0] < 88.3;
 const NPL_TINTS = ['#ffffff', '#f6d9cf', '#f3e4b0', '#d7e5f0', '#dcebd0', '#f7dcc0', '#efe7f5', '#fbf3e4'];
 const lin = h => new THREE.Color(h).convertSRGBToLinear();
@@ -844,6 +863,14 @@ function stallGeo(x, z, ang, rnd) {
   for (const g of out) { g.rotateY(ang); g.translate(x, 0, z); }
   return out;
 }
+// a string of prayer flags (blue, white, red, green, yellow) hanging between two points
+const FLAG_C = ['#1e5bc6', '#f4f4f0', '#d32f2f', '#2e9e4f', '#f6c32c'];
+function flagString(x1, y1, z1, x2, y2, z2, sagK, out) {
+  const L = Math.hypot(x2 - x1, z2 - z1, y2 - y1), n = Math.min(120, Math.floor(L / .45)), ang = Math.atan2(x2 - x1, z2 - z1);
+  for (let i = 1; i < n; i++) { const s = i / n, x = x1 + (x2 - x1) * s, z = z1 + (z2 - z1) * s, y = y1 + (y2 - y1) * s - sagK * L * 4 * s * (1 - s); const q = colGeo(new THREE.PlaneGeometry(.24, .3), FLAG_C[i % 5]); q.rotateY(ang + Math.PI / 2); q.translate(x, y - .16, z); out.push(q); }
+}
+// sagging wire as line pieces (absolute heights)
+function wireSag(a, b, sagK, out) { const L = Math.hypot(b[0] - a[0], b[2] - a[2]), n = 8; let p = a; for (let i = 1; i <= n; i++) { const s = i / n, q = [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s - sagK * L * 4 * s * (1 - s), a[2] + (b[2] - a[2]) * s]; out.push(...p, ...q); p = q; } }
 function ringInfo(ring) {
   let cx = 0, cz = 0; ring.forEach(p => { cx += p[0]; cz += p[1]; }); cx /= ring.length; cz /= ring.length;
   let best = 0, ang = 0; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L > best) { best = L; ang = -Math.atan2(b[1] - a[1], b[0] - a[0]); } }
@@ -1138,10 +1165,10 @@ function beep(fr, len) { if (!AC || !soundOn) return; const o = AC.createOscilla
 
 /* ================= INPUT ================= */
 const KM = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'hb' };
-addEventListener('keydown', e => { audio(); if (KM[e.code]) { S.keys[KM[e.code]] = true; e.preventDefault(); } if (e.code === 'KeyR') resetToRoad(); if (e.code === 'KeyC') $('bCam').click(); if (e.code === 'KeyH') horn(); if (e.code === 'KeyF' || e.code === 'KeyE') toggleWalk(); if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') S.keys.run = true; if (e.code === 'KeyL') $('bLabels').click(); if (e.code === 'KeyM') MUSIC.toggle(); if (e.code === 'KeyN') $('bTime').click(); });
+addEventListener('keydown', e => { audio(); if (KM[e.code]) { S.keys[KM[e.code]] = true; e.preventDefault(); } if (e.code === 'KeyR') resetToRoad(); if (e.code === 'KeyC') $('bCam').click(); if (e.code === 'KeyH') horn(); if (e.code === 'KeyF' || e.code === 'KeyE') toggleWalk(); if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') S.keys.run = true; if (e.code === 'KeyL') $('bLabels').click(); if (e.code === 'KeyM') MUSIC.toggle(); if (e.code === 'KeyN') namaste(); if (e.code === 'KeyT') $('bTime').click(); });
 addEventListener('keyup', e => { if (KM[e.code]) S.keys[KM[e.code]] = false; if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') S.keys.run = false; });
 document.querySelectorAll('#touch button').forEach(b => { const k = b.dataset.k; b.addEventListener('pointerdown', e => { audio(); S.keys[k] = true; b.setPointerCapture(e.pointerId); }); ['pointerup', 'pointercancel', 'pointerleave'].forEach(v => b.addEventListener(v, () => S.keys[k] = false)); });
-function horn() { if (S.veh === 'car') { beep(330, .35); beep(415, .35); } else { beep(1800, .12); setTimeout(() => beep(1800, .25), 150); } }
+function horn() { hornReact(); if (S.veh === 'car') { beep(330, .35); beep(415, .35); } else { beep(1800, .12); setTimeout(() => beep(1800, .25), 150); } }
 function resetToRoad() {
   if (S.walk) getIn();
   repairLamps();
@@ -1500,7 +1527,7 @@ function shirtTex(color, f, role) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; shirtCache.set(key, t); return t;
 }
 const OUTFITS = {
-  walker: f => ({ top: pick(f ? ['#c2185b', '#7b1fa2', '#00897b', '#f9a825', '#e64a19', '#5d4037'] : ['#1565c0', '#2e7d32', '#455a64', '#6d4c41', '#b71c1c', '#f5f5f5']), bottom: pick(f ? ['#283593', '#4a148c', '#37474f', '#880e4f'] : ['#263238', '#3e2723', '#1a237e', '#424242', '#5d4037']) }),
+  walker: f => inNepal() ? npOutfit(f) : ({ top: pick(f ? ['#c2185b', '#7b1fa2', '#00897b', '#f9a825', '#e64a19', '#5d4037'] : ['#1565c0', '#2e7d32', '#455a64', '#6d4c41', '#b71c1c', '#f5f5f5']), bottom: pick(f ? ['#283593', '#4a148c', '#37474f', '#880e4f'] : ['#263238', '#3e2723', '#1a237e', '#424242', '#5d4037']) }),
   vendor: f => ({ top: pick(['#ef6c00', '#00838f', '#6a1b9a', '#558b2f']), bottom: '#3e2723', apron: '#8d6e63' }),
   cook: f => ({ top: '#fafafa', bottom: '#424242', apron: '#eeeeee', cap: 'chef' }),
   student: f => ({ top: '#f5f7fa', bottom: '#1a237e', bag: pick(['#c62828', '#1565c0', '#2e7d32', '#f9a825']) }),
@@ -1509,7 +1536,7 @@ const OUTFITS = {
 function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
 const HM = new Map(); function hmat(c, r = .8) { const k = c + r; if (!HM.has(k)) HM.set(k, new THREE.MeshStandardMaterial({ color: c, roughness: r })); return HM.get(k); }
 function makeHuman(gender, role = 'walker', opt = {}) {
-  const G = hgeo(), g = new THREE.Group(), f = gender === 'female', P = {}, o = { ...OUTFITS[role](f), ...opt };
+  const G = hgeo(), g = new THREE.Group(), f = gender === 'female', P = {}, o = { ...OUTFITS[role](f), ...opt }; if (opt.top) { delete o.monk; delete o.cap; delete o.shawl; }
   const kid = role === 'student', sc = kid ? .82 : 1;
   const skinC = opt.skin || pick(SKINS), skin = hmat(skinC, .65), top = hmat(o.top, .85), bottom = hmat(o.bottom, .85), shoe = hmat('#1c1c1c', .5), hairM = hmat(opt.hair || pick(HAIRS), .9);
   const body = new THREE.Group(); body.scale.setScalar(sc); g.add(body); P.body = body;
@@ -1535,7 +1562,7 @@ function makeHuman(gender, role = 'walker', opt = {}) {
   else { const h = new THREE.Mesh(G.hairS, hairM); h.position.y = .012; h.rotation.x = .42; headG.add(h); if (f) { if (Math.random() < .6) { const l = new THREE.Mesh(G.hairL, hairM); l.material = hairM; l.position.set(0, -.12, .02); headG.add(l); } else { const b = new THREE.Mesh(G.bun, hairM); b.position.set(0, .06, .11); headG.add(b); } } }
   if (o.apron) { const a = new THREE.Mesh(G.apron, hmat(o.apron, .9)); a.position.set(0, 1.08, -.175); body.add(a); }
   if (o.bag) { const b = new THREE.Mesh(G.bag, hmat(o.bag, .7)); b.position.set(0, 1.3, .2); body.add(b); }
-  g.add(shadowBlob(.7, .7)); g.parts = P; g.userData.role = role; return g;
+  g.add(shadowBlob(.7, .7)); g.parts = P; g.userData.role = role; if (o.cap === 'topi' || o.monk || o.shawl) dressNepali(g, o); return g;
 }
 function poseWalk(P, ph, amt) {
   const a = Math.sin(ph) * amt; P.legL.rotation.x = a; P.legR.rotation.x = -a;
@@ -1667,7 +1694,7 @@ function buildSpot(sp) {
 }
 let _smoke = null; function smokeTex() { if (_smoke) return _smoke; const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(230,230,230,.9)'); gr.addColorStop(1, 'rgba(230,230,230,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); _smoke = new THREE.CanvasTexture(c); return _smoke; }
 function animSpot(sp, dt, t) {
-  for (const q of sp.people) { const P = q.m.parts;
+  for (const q of sp.people) { const P = q.m.parts; if (q.m.userData.until > LIFE.t) continue;
     if (q.act === 'sell') { P.armR.rotation.x = .9 + Math.sin(t * 2 + q.m.id) * .3; P.elbR.rotation.x = .6; P.head.rotation.y = Math.sin(t * .7 + q.m.id) * .4; }
     else if (q.act === 'buy') { P.armL.rotation.x = .6; P.elbL.rotation.x = 1; P.head.rotation.x = .15; }
     else if (q.act === 'cook') { P.armR.rotation.x = 1.0 + Math.sin(t * 5) * .25; P.armR.rotation.z = Math.cos(t * 5) * .2; P.elbR.rotation.x = .8; P.armL.rotation.x = .8; P.elbL.rotation.x = .7; P.head.rotation.x = .3; }
@@ -1691,13 +1718,14 @@ function spawnWalker() {
 function updateWalkers(dt) {
   for (let i = LIFE.walkers.length - 1; i >= 0; i--) {
     const w = LIFE.walkers[i], sg = w.sg, L = Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]) || 1;
+    if (w.hold > 0) { w.hold -= dt; continue; }
     w.t += w.dir * w.v * dt / L;
     if (w.t > 1 || w.t < 0) { // continue onto a connected piece of the same street, or turn back
       const end = w.t > 1 ? sg.b : sg.a; let nxt = null; for (const c of gridNear(W.grid, end[0], end[1])) { if (c === sg) continue; if (Math.hypot(c.a[0] - end[0], c.a[1] - end[1]) < .5) { nxt = [c, 0, 1]; break; } if (Math.hypot(c.b[0] - end[0], c.b[1] - end[1]) < .5) { nxt = [c, 1, -1]; break; } }
       if (nxt && nxt[0].way.hs.every(h => !h)) { w.sg = nxt[0]; w.t = nxt[1]; w.dir = nxt[2]; } else { w.dir *= -1; w.t = Math.max(0, Math.min(1, w.t)); }
       continue;
     }
-    const dx = (sg.b[0] - sg.a[0]) / L * w.dir, dz = (sg.b[1] - sg.a[1]) / L * w.dir, x = sg.a[0] + (sg.b[0] - sg.a[0]) * w.t - dz * w.side * w.dir, z = sg.a[1] + (sg.b[1] - sg.a[1]) * w.t + dx * w.side * w.dir;
+    const dx = (sg.b[0] - sg.a[0]) / L * w.dir, dz = (sg.b[1] - sg.a[1]) / L * w.dir, x = sg.a[0] + (sg.b[0] - sg.a[0]) * w.t - dz * (w.side + (w.dodge || 0)) * w.dir, z = sg.a[1] + (sg.b[1] - sg.a[1]) * w.t + dx * (w.side + (w.dodge || 0)) * w.dir;
     if (Math.hypot(x - S.pos.x, z - S.pos.z) > 200) { scene.remove(w.m); LIFE.walkers.splice(i, 1); continue; }
     // stop for the player
     const pd = Math.hypot(x - S.pos.x, z - S.pos.z), stop = pd < 2.2;
@@ -1961,3 +1989,189 @@ window.__HR = { get INSIDE() { return INSIDE; }, get LIFE() { return LIFE; }, S,
     loadArea(+m[1], +m[2]);
   } else { const l = store.get('last', null); if (l) loadArea(l.lat, l.lon); else location.href = 'index.html'; }
 })();
+
+/* ================= NEPAL LIFE: namaste, people reacting to you, street animals, places found ================= */
+{
+  const st = document.createElement('style');
+  st.textContent = `.bub{position:fixed!important;left:0;top:0;z-index:30!important;opacity:1!important;visibility:visible!important;pointer-events:none;background:#fffdf7;color:#2a1d14;border-radius:12px;padding:5px 10px 6px;font:700 15px 'Noto Sans Devanagari',Inter,sans-serif;text-align:center;box-shadow:0 4px 14px #0006;white-space:nowrap}
+.bub small{display:block;font:500 11px Inter,sans-serif;opacity:.7}.bub:after{content:'';position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-bottom:0;border-top-color:#fffdf7}
+#bNam{position:absolute;right:18px;bottom:150px;z-index:5;width:58px;height:58px;border-radius:50%;border:0;background:#fffdf7e8;font-size:28px;box-shadow:0 4px 16px #0007;cursor:pointer}`;
+  document.head.appendChild(st);
+  const b = document.createElement('button'); b.id = 'bNam'; b.title = 'Namaste (N)'; b.textContent = '🙏'; document.body.appendChild(b); b.onclick = () => namaste();
+}
+const BUB = [], _bv = new THREE.Vector3();
+function bubble(obj, np, en, ms = 2600, up = 2.25) {
+  let b = BUB.find(x => x.obj === obj);
+  if (!b) { const el = document.createElement('div'); el.className = 'bub'; document.body.appendChild(el); b = { el, obj }; BUB.push(b); }
+  b.el.innerHTML = np + (en ? '<small>' + en + '</small>' : ''); b.until = performance.now() + ms; b.up = up;
+}
+function updateBubbles() {
+  const now = performance.now();
+  for (let i = BUB.length - 1; i >= 0; i--) {
+    const b = BUB[i]; if (now > b.until || !b.obj.parent) { b.el.remove(); BUB.splice(i, 1); continue; }
+    b.obj.getWorldPosition(_bv); _bv.y += b.up; const d = _bv.distanceTo(camera.position); _bv.project(camera);
+    if (_bv.z > 1 || d > 50) { b.el.style.display = 'none'; continue; }
+    b.el.style.display = 'block'; b.el.style.transform = `translate(${(_bv.x + 1) / 2 * innerWidth}px,${(1 - _bv.y) / 2 * innerHeight}px) translate(-50%,-100%)`;
+  }
+}
+const pal = () => S.char === 'female';
+const REPLY = () => pick([['नमस्ते!', 'Namaste!'], [pal() ? 'नमस्ते दिदी!' : 'नमस्ते दाइ!', pal() ? 'Namaste, sister!' : 'Namaste, brother!'], ['सन्चै हुनुहुन्छ?', 'Are you well?'], ['कहाँ जाने?', 'Where are you off to?'], ['नमस्कार!', 'Namaskar!'], ['राम्रो यात्रा!', 'Have a good trip!']]);
+const VENDOR = () => pick([['आउनुस्, हेर्नुस्!', 'Come, have a look!'], ['सस्तो छ, लिनुस्!', 'Cheap today, take some!'], ['ताजा फलफूल!', 'Fresh fruit!'], ['चिया खानुस्!', 'Have some tea!']]);
+const FOOD = () => pick([['तातो मःम!', 'Hot momos!'], ['चिया तयार छ!', 'Tea is ready!'], ['सेल रोटी, ताजा!', 'Fresh sel roti!']]);
+// everybody near you: walkers and people at stalls, food stands and schools
+function nearPeople(r) {
+  const out = [], v = new THREE.Vector3();
+  for (const w of LIFE.walkers) { const d = Math.hypot(w.m.position.x - S.pos.x, w.m.position.z - S.pos.z); if (d < r) out.push({ m: w.m, w, d }); }
+  for (const sp of LIFE.spots.values()) if (sp && sp.group) for (const q of sp.people) { q.m.getWorldPosition(v); const d = Math.hypot(v.x - S.pos.x, v.z - S.pos.z); if (d < r) out.push({ m: q.m, q, sp, d }); }
+  return out.sort((a, b) => a.d - b.d);
+}
+function faceMe(m) { const v = new THREE.Vector3(); m.getWorldPosition(v); const h = Math.atan2(S.pos.x - v.x, -(S.pos.z - v.z)); m.rotation.y = -h - (m.parent && m.parent !== scene ? m.parent.rotation.y : 0); }
+function poseNamaste(P, k) { P.armL.rotation.x = P.armR.rotation.x = .5 * k; P.armL.rotation.z = .32 * k; P.armR.rotation.z = -.32 * k; P.elbL.rotation.x = P.elbR.rotation.x = 1.9 * k; P.elbL.rotation.z = P.elbR.rotation.z = 0; P.head.rotation.x = .25 * k; }
+function poseFlinch(P, k) { P.armL.rotation.x = P.armR.rotation.x = 1.9 * k; P.armL.rotation.z = -.4 * k; P.armR.rotation.z = .4 * k; P.elbL.rotation.x = P.elbR.rotation.x = .3; P.body.position.y = .12 * k; }
+let namT = 0, namCool = 0;
+function namaste() {
+  if (namCool > 0 || !S.running) return; namCool = 1.2; namT = 2;
+  bubble(player, 'नमस्ते!', 'Namaste!', 2200, S.walk ? 2.25 : S.veh === 'car' ? 2.4 : 2.3);
+  nearPeople(16).slice(0, 5).forEach((p, i) => setTimeout(() => {
+    if (!p.m.parent) return; const u = p.m.userData; u.react = 'namaste'; u.until = LIFE.t + 2.6; if (p.w) p.w.hold = 2.8; faceMe(p.m); const r = p.q && p.q.act === 'sell' && Math.random() < .5 ? VENDOR() : REPLY(); bubble(p.m, r[0], r[1], 2800);
+    if (!u.met) { u.met = 1; FOUND.greet = (FOUND.greet || 0) + 1; store.set('hr_greet', FOUND.greet); }
+  }, 350 + i * 380));
+}
+function hornReact() {
+  const fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R);
+  nearPeople(18).forEach((p, i) => { const v = new THREE.Vector3(); p.m.getWorldPosition(v); const ahead = (v.x - S.pos.x) * fx + (v.z - S.pos.z) * fz; if (ahead < -2) return; const u = p.m.userData; u.react = 'flinch'; u.until = LIFE.t + .7; if (p.w) { p.w.hold = .8; p.w.dodgeT = 3; } if (i < 2 && Math.random() < .6) { const r = pick([['ओहो!', 'Oho!'], ['किन हर्न?', 'Why the horn?'], ['बिस्तारै!', 'Slow down!'], ['हत्तेरी!', 'Oh my!']]); bubble(p.m, r[0], r[1], 1800); } });
+  for (const d of ANI.list) if (d.kind === 'dog' && Math.hypot(d.x - S.pos.x, d.z - S.pos.z) < 15) { d.state = 'bark'; d.t = 1.5; }
+}
+// people step aside for your bike or car, vendors call out to you, the odd word as you walk past
+let chatT = 0;
+function peopleTick(dt) {
+  namCool -= dt; chatT -= dt;
+  const moving = !S.walk && Math.abs(S.speed) > 1.5, fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R);
+  for (const w of LIFE.walkers) {
+    const dx = w.m.position.x - S.pos.x, dz = w.m.position.z - S.pos.z, d = Math.hypot(dx, dz), ahead = dx * fx + dz * fz;
+    if (moving && d < 12 && ahead > 0) w.dodgeT = 2.5;
+    w.dodgeT = (w.dodgeT || 0) - dt; const want = w.dodgeT > 0 ? (w.side >= 0 ? 1.6 : -1.6) : 0; w.dodge = (w.dodge || 0) + (want - (w.dodge || 0)) * Math.min(1, dt * 3);
+  }
+  const now = LIFE.t;
+  for (const p of nearPeople(20)) {
+    const u = p.m.userData, P = p.m.parts;
+    if (u.until > now) { const k = Math.min(1, (u.until - now) * 3, (now - (u.until - (u.react === 'namaste' ? 2.6 : .7))) * 4); if (u.react === 'namaste') poseNamaste(P, k); else poseFlinch(P, k); continue; }
+    if (chatT < 0 && p.d < (p.q ? 7 : 2.6) && !u.chat) {
+      u.chat = 1; chatT = 4;
+      const r = p.q && p.q.act === 'sell' ? VENDOR() : p.q && p.q.act === 'cook' ? FOOD() : moving && Math.abs(S.speed) > 6 ? pick([['ए, बिस्तारै!', 'Hey, go slow!'], ['ध्यान दिनुस्!', 'Watch out!']]) : Math.random() < .5 ? REPLY() : pick([['माफ गर्नुस्', 'Excuse me'], ['आज घाम राम्रो छ', 'Lovely sun today']]);
+      if (Math.random() < .55) bubble(p.m, r[0], r[1], 2400);
+    }
+  }
+  if (namT > 0) { namT -= dt; if (S.walk && player.parts) poseNamaste(player.parts, Math.min(1, namT * 3, (2 - namT) * 5)); }
+}
+/* ---- clothes people wear in Nepal ---- */
+const NP_FEM = ['#b71c1c', '#c2185b', '#ad1457', '#e65100', '#6a1b9a', '#00695c', '#d84315', '#f9a825', '#880e4f'], NP_MEN = ['#e8e2d0', '#f5f5f5', '#455a64', '#5d4037', '#1565c0', '#2e7d32', '#37474f', '#795548'];
+function npOutfit(f) {
+  if (!f && Math.random() < .07) return { top: '#7a1f1f', bottom: '#7a1f1f', monk: true };
+  if (f) { const c = pick(NP_FEM); return { top: c, bottom: Math.random() < .5 ? c : pick(NP_FEM), shawl: Math.random() < .5 ? pick(['#f3e5ab', '#ffffff', '#ffcc80', '#f8bbd0']) : null }; }
+  return { top: pick(NP_MEN), bottom: pick(['#263238', '#3e2723', '#424242', '#4e342e', '#d7ccc8']), cap: Math.random() < .38 ? 'topi' : null };
+}
+let _topi = null; function topiTex() { if (_topi) return _topi; _topi = cnv(128, 32, (g, w, h) => { g.fillStyle = '#f4ecdf'; g.fillRect(0, 0, w, h); const C = ['#b71c1c', '#1a237e', '#1b5e20', '#f9a825', '#4a148c', '#e65100']; for (let x = 0; x < w; x += 8) for (let y = 0; y < h; y += 8) { g.fillStyle = C[(x / 8 + y / 8 * 3) % C.length]; g.beginPath(); g.moveTo(x + 4, y); g.lineTo(x + 8, y + 4); g.lineTo(x + 4, y + 8); g.lineTo(x, y + 4); g.fill(); } }); return _topi; }
+function dressNepali(m, o) {
+  const H = m.parts.head;
+  if (o.cap === 'topi') { const t = new THREE.Mesh(new THREE.CylinderGeometry(.095, .118, .11, 14), new THREE.MeshStandardMaterial({ map: topiTex(), roughness: .8 })); t.position.set(0, .12, .01); t.rotation.x = -.12; t.rotation.z = .08; H.add(t); }
+  if (o.monk) { H.children.forEach(c => { if (c.material && c.material.color && c !== H.children[0] && c.geometry && c.geometry.type !== 'BoxGeometry' && c.position.y > 0) c.visible = false; }); const sash = new THREE.Mesh(new THREE.BoxGeometry(.5, .09, .3), hmat('#e8a33c', .8)); sash.position.y = 1.36; sash.rotation.z = .6; m.parts.body.add(sash); }
+  if (o.shawl) { const s = new THREE.Mesh(new THREE.BoxGeometry(.44, .12, .28), hmat(o.shawl, .9)); s.position.y = 1.5; s.rotation.z = -.5; m.parts.body.add(s); }
+  return m;
+}
+/* ---- street animals: dogs that nap and bark, cows that own the road, pigeons that take off ---- */
+const ANI = { list: [], pig: null, pigs: [], t: 0 };
+const amat = c => hmat(c, .9);
+function makeDog() {
+  const g = new THREE.Group(), c = pick(['#c8a070', '#8a5a32', '#2a2420', '#d9c4a0', '#a0703a']), m = amat(c), dk = amat('#2a2420');
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(.16, .5, 4, 8), m); body.rotation.x = Math.PI / 2; body.position.y = .45; g.add(body);
+  const head = new THREE.Group(); head.position.set(0, .62, -.42); g.add(head);
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(.13, 10, 8), m)); const sn = new THREE.Mesh(new THREE.BoxGeometry(.09, .08, .14), m); sn.position.set(0, -.03, -.13); head.add(sn); const no = new THREE.Mesh(new THREE.SphereGeometry(.025, 6, 4), dk); no.position.set(0, -.01, -.2); head.add(no);
+  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.ConeGeometry(.045, .12, 4), m); e.position.set(s * .07, .12, .02); e.rotation.z = -s * .3; head.add(e); }
+  const legs = []; for (const [x, z] of [[-.09, -.26], [.09, -.26], [-.09, .26], [.09, .26]]) { const l = new THREE.Group(); l.position.set(x, .4, z); const lm = new THREE.Mesh(new THREE.CylinderGeometry(.035, .03, .4, 6), m); lm.position.y = -.2; l.add(lm); g.add(l); legs.push(l); }
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(.02, .035, .3, 5), m); tail.position.set(0, .55, .4); tail.rotation.x = -.9; g.add(tail);
+  g.add(shadowBlob(.5, .9)); g.parts = { body, head, legs, tail }; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); return g;
+}
+function makeCow() {
+  const g = new THREE.Group(), c = pick(['#f2efe8', '#e8e0d0', '#b08a60', '#ddd5c8']), m = amat(c), hn = amat('#d8cfb8'), dk = amat('#3a302a');
+  const body = new THREE.Mesh(new THREE.BoxGeometry(.62, .62, 1.5), m); body.position.y = 1.0; g.add(body);
+  const hump = new THREE.Mesh(new THREE.SphereGeometry(.22, 10, 8), m); hump.position.set(0, 1.35, -.45); g.add(hump);
+  const head = new THREE.Group(); head.position.set(0, 1.15, -.88); g.add(head);
+  const hd = new THREE.Mesh(new THREE.BoxGeometry(.3, .32, .5), m); hd.rotation.x = .5; head.add(hd); const mz = new THREE.Mesh(new THREE.BoxGeometry(.24, .16, .14), amat('#8a7a6a')); mz.position.set(0, -.18, -.22); head.add(mz);
+  for (const s of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(.04, .26, 6), hn); h.position.set(s * .13, .2, .05); h.rotation.z = -s * .7; head.add(h); const e = new THREE.Mesh(new THREE.BoxGeometry(.16, .05, .08), m); e.position.set(s * .2, .06, .08); head.add(e); }
+  const legs = []; for (const [x, z] of [[-.2, -.6], [.2, -.6], [-.2, .6], [.2, .6]]) { const l = new THREE.Group(); l.position.set(x, .72, z); const lm = new THREE.Mesh(new THREE.CylinderGeometry(.07, .06, .72, 7), m); lm.position.y = -.36; l.add(lm); const hf = new THREE.Mesh(new THREE.CylinderGeometry(.065, .07, .08, 7), dk); hf.position.y = -.7; l.add(hf); g.add(l); legs.push(l); }
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(.02, .02, .7, 5), m); tail.position.set(0, .85, .78); tail.rotation.x = .15; g.add(tail);
+  g.add(shadowBlob(1, 1.9)); g.parts = { body, head, legs, tail }; g.traverse(o => { if (o.isMesh) o.castShadow = true; }); return g;
+}
+function spawnAnimal() {
+  const near = []; for (const sg of gridNear(W.grid, S.pos.x + (Math.random() - .5) * 180, S.pos.z + (Math.random() - .5) * 180)) if (sg.way.hs.every(h => !h)) near.push(sg);
+  if (!near.length) return; const sg = pick(near), t = Math.random(), x0 = sg.a[0] + (sg.b[0] - sg.a[0]) * t, z0 = sg.a[1] + (sg.b[1] - sg.a[1]) * t;
+  if (Math.hypot(x0 - S.pos.x, z0 - S.pos.z) < 35) return;
+  const cows = ANI.list.filter(a => a.kind === 'cow').length, minor = /residential|unclassified|tertiary|living_street|service|track/.test(sg.way.t.highway);
+  const kind = cows < 2 && minor && Math.random() < .3 ? 'cow' : 'dog', L = Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]) || 1, ux = (sg.b[0] - sg.a[0]) / L, uz = (sg.b[1] - sg.a[1]) / L;
+  const off = kind === 'cow' ? (Math.random() - .5) * sg.w * .6 : (sg.w / 2 + .6 + Math.random() * 1.2) * (Math.random() < .5 ? 1 : -1), x = x0 - uz * off, z = z0 + ux * off;
+  if (buildingAt(x, z) > 0) return;
+  const m = kind === 'cow' ? makeCow() : makeDog(); scene.add(m);
+  ANI.list.push({ kind, m, x, z, h: Math.random() * Math.PI * 2, state: kind === 'dog' && Math.random() < .6 ? 'nap' : 'walk', t: 2 + Math.random() * 6, v: kind === 'cow' ? .35 : .9, ph: Math.random() * 6 });
+}
+function animalsTick(dt) {
+  if (!inNepal() && ANI.list.length === 0 && Math.random() > .3) return;
+  const want = inNepal() ? (S.gfx === 'high' ? 8 : 5) : 3;
+  if (ANI.list.length < want && Math.random() < .05) spawnAnimal();
+  for (let i = ANI.list.length - 1; i >= 0; i--) {
+    const a = ANI.list[i], P = a.m.parts, d = Math.hypot(a.x - S.pos.x, a.z - S.pos.z);
+    if (d > 220) { scene.remove(a.m); ANI.list.splice(i, 1); continue; }
+    a.t -= dt; a.ph += dt;
+    if (a.kind === 'dog') {
+      if (a.state === 'nap' && d < 5 && Math.abs(S.speed) > 4) { a.state = 'bark'; a.t = 1.6; }
+      if (a.state === 'bark') { a.h = Math.atan2(S.pos.x - a.x, -(S.pos.z - a.z)); P.head.position.y = .62 + Math.abs(Math.sin(a.ph * 14)) * .05; if (!a.barked) { a.barked = 1; bubble(a.m, 'भुक् भुक्!', 'Woof woof!', 1400, 1.1); beep(260, .08); setTimeout(() => beep(240, .08), 160); } if (a.t < 0) { a.state = 'walk'; a.t = 4; a.barked = 0; } }
+      else if (a.state === 'nap') { P.body.position.y = .22; P.head.position.y = .3; P.legs.forEach(l => l.rotation.x = 1.45); P.tail.rotation.z = Math.sin(a.ph) * .2; if (a.t < 0 && Math.random() < .3) { a.state = 'walk'; a.t = 5 + Math.random() * 6; } else if (a.t < 0) a.t = 4; }
+      else { P.body.position.y = .45; P.head.position.y = .62; const nx = a.x + Math.sin(a.h) * a.v * dt, nz = a.z - Math.cos(a.h) * a.v * dt; if (buildingAt(nx, nz) > 0 || Math.random() < dt * .25) a.h += (Math.random() - .5) * 2.5; else { a.x = nx; a.z = nz; } P.legs.forEach((l, k) => l.rotation.x = Math.sin(a.ph * 9 + (k % 2 ? 0 : Math.PI) + (k > 1 ? Math.PI : 0)) * .5); P.tail.rotation.z = Math.sin(a.ph * 8) * .5; if (a.t < 0) { a.state = 'nap'; a.t = 6 + Math.random() * 10; } }
+    } else {
+      // cows wander very slowly and chew; drivers have to go round them
+      if (a.t < 0) { a.state = a.state === 'walk' ? 'stand' : 'walk'; a.t = 4 + Math.random() * 8; if (a.state === 'walk') a.h += (Math.random() - .5) * 1.5; }
+      if (a.state === 'walk') { const nx = a.x + Math.sin(a.h) * a.v * dt, nz = a.z - Math.cos(a.h) * a.v * dt; if (buildingAt(nx, nz) > 0) a.h += 1.5; else { a.x = nx; a.z = nz; } P.legs.forEach((l, k) => l.rotation.x = Math.sin(a.ph * 4 + (k % 2 ? 0 : Math.PI) + (k > 1 ? Math.PI : 0)) * .25); }
+      else P.head.rotation.x = .4 + Math.sin(a.ph * 3) * .06;
+      P.tail.rotation.z = Math.sin(a.ph * 1.7) * .3;
+      if (!S.walk && d < 3.2) { const fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R); if ((a.x - S.pos.x) * fx + (a.z - S.pos.z) * fz > 0) { S.speed *= .6; if (!a.warned) { a.warned = 1; tip('A cow on the road! Cows are sacred in Nepal: slow down and go round.', 2600); bubble(a.m, 'म्बाँ…', 'Moo…', 1500, 1.9); } } }
+      else if (d > 10) a.warned = 0;
+    }
+    a.m.position.set(a.x, terrainE(a.x, a.z), a.z); a.m.rotation.y = -a.h;
+  }
+  pigeonsTick(dt);
+}
+// pigeons on stone squares: they peck about and fly off in a flock when you come close
+function pigeonsTick(dt) {
+  if (!ANI.pig) {
+    const g = new THREE.ConeGeometry(.07, .26, 5); g.rotateX(Math.PI / 2); const wing = new THREE.BoxGeometry(.34, .01, .1); wing.translate(0, .03, 0);
+    ANI.pig = new THREE.InstancedMesh(mergeGeometries([g.toNonIndexed(), wing.toNonIndexed()]), new THREE.MeshStandardMaterial({ color: 0x8a8f98, roughness: .8 }), 60); ANI.pig.count = 0; ANI.pig.frustumCulled = false; scene.add(ANI.pig);
+  }
+  if (!ANI.pigs.length || Math.hypot(ANI.px - S.pos.x, ANI.pz - S.pos.z) > 160) { // settle a flock on the nearest square
+    let best = null, bd = 150; for (const r of NP_PLAZAS) { let cx = 0, cz = 0; r.forEach(p => { cx += p[0]; cz += p[1]; }); cx /= r.length; cz /= r.length; const d = Math.hypot(cx - S.pos.x, cz - S.pos.z); if (d < bd) { bd = d; best = { r, cx, cz }; } }
+    ANI.pigs = []; ANI.pig.count = 0; if (!best) return; ANI.px = best.cx; ANI.pz = best.cz; ANI.ring = best.r;
+    for (let i = 0; i < 40; i++) { const x = best.cx + (Math.random() - .5) * 14, z = best.cz + (Math.random() - .5) * 14; ANI.pigs.push({ x, z, y: 0, gx: x, gz: z, vy: 0, h: Math.random() * 6, fly: 0 }); }
+    ANI.pig.count = ANI.pigs.length;
+  }
+  const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(1, 1, 1), p3 = new THREE.Vector3(), t = LIFE.t;
+  ANI.pigs.forEach((b, i) => {
+    const d = Math.hypot(b.x - S.pos.x, b.z - S.pos.z);
+    if (!b.fly && d < (S.walk ? 4 : 9)) { b.fly = 6 + Math.random() * 3; b.h = Math.atan2(b.x - S.pos.x, -(b.z - S.pos.z)) + (Math.random() - .5); }
+    if (b.fly > 0) { b.fly -= dt; const up = b.fly > 3 ? 1 : -1; b.y = Math.max(0, b.y + up * dt * 3.5); b.x += Math.sin(b.h) * dt * 6; b.z -= Math.cos(b.h) * dt * 6; if (b.fly < 3) b.h += dt * 1.2; if (b.fly <= 0) { b.fly = 0; b.y = 0; } }
+    else if (Math.random() < dt * .4) b.h += (Math.random() - .5) * 2;
+    sc.set(1, 1, b.fly > 0 ? .6 + Math.abs(Math.sin(t * 18 + i)) : 1); e.set(b.fly > 0 ? 0 : Math.max(0, Math.sin(t * 3 + i * 1.7)) * .5, -b.h, 0);
+    p3.set(b.x, terrainE(b.x, b.z) + .1 + b.y, b.z); M.compose(p3, q.setFromEuler(e), sc); ANI.pig.setMatrixAt(i, M);
+  });
+  ANI.pig.instanceMatrix.needsUpdate = true;
+}
+/* ---- places found: temples, squares and landmarks you reach are collected ---- */
+const FOUND = { set: new Set(store.get('hr_found', [])), greet: store.get('hr_greet', 0) }; let foundT = 0;
+function foundTick(dt) {
+  if ((foundT -= dt) > 0) return; foundT = .7;
+  for (const p of W.pois) {
+    if (!/temple|place|historic|tourism|monument|museum|park|river|tree/.test(p.kind) || !p.name) continue;
+    if (Math.hypot(p.x - S.pos.x, p.z - S.pos.z) > 28) continue;
+    const [lon, lat] = toLL(p.x, p.z), key = p.name + '@' + lat.toFixed(3) + ',' + lon.toFixed(3); if (FOUND.set.has(key)) continue;
+    FOUND.set.add(key); store.set('hr_found', [...FOUND.set].slice(-500)); tip('📍 New place found: ' + p.name + ' · ' + FOUND.set.size + ' place' + (FOUND.set.size > 1 ? 's' : '') + ' found so far', 3200); beep(880, .08); setTimeout(() => beep(1320, .12), 110); break;
+  }
+}
+FRAME_HOOKS.push(dt => { if (!S.running || INSIDE) return; peopleTick(dt); animalsTick(dt); foundTick(dt); updateBubbles(); });
