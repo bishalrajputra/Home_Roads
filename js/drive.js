@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -360,7 +362,7 @@ function terrPatch(m) {
   m.needsUpdate = true; return m;
 }
 const terrDepth = terrPatch(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
-function terrGroup(g) { g.traverse(o => { if (o.isSprite) return; if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach(terrPatch); if (o.castShadow) o.customDepthMaterial = terrDepth; } }); }
+function terrGroup(g) { g.traverse(o => { if (o.isSprite) return; if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach(terrPatch); if (o.castShadow && !(o.material.userData && o.material.userData.abs)) o.customDepthMaterial = terrDepth; } }); }
 function densify(P, hs, step) { const Q = [P[0]], H = [hs ? hs[0] : 0]; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.ceil(L / step); for (let k = 1; k <= n; k++) { const t = k / n; Q.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); H.push(hs ? hs[i - 1] + (hs[i] - hs[i - 1]) * t : 0); } } return [Q, H]; }
 
 /* ================= SATELLITE GROUND (real photo of the place) ================= */
@@ -591,9 +593,19 @@ async function buildTile(T, data, sat) {
     if (t.building) {
       let area = 0; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; area += a[0] * b[1] - b[0] * a[1]; } area = Math.abs(area / 2);
       if (area < 8) continue;
+      if (NP) { const ri0 = ringInfo(ring); if (landmarkAt(ri0.cx, ri0.cz)) continue; }
       const tt = area < 12000 ? templeType(t) : null;
       if (tt) { // pagodas and stupas get their own real shapes
         const ri = ringInfo(ring); let eb = TER.data ? terrainE(ri.cx, ri.cz) : 0;
+        const nya = /nyatapola/i.test((t.name || '') + (t['name:en'] || ''));
+        if (!nya) { // a real 3D model fitted to the footprint
+          const sz = Math.sqrt(area), mn = tt === 'stupa' ? (area < 150 ? 'chaitya' : 'boudha') : area < 20 ? 'shrine' : 'pagoda', fw = tt === 'stupa' && area >= 150 ? Math.sqrt(area / Math.PI) * 2.1 : sz * 1.05;
+          placeModel(T, mn, ri.cx, ri.cz, ri.ang, { w: fw });
+          let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9; for (const p of ring) { x0 = Math.min(x0, p[0]); z0 = Math.min(z0, p[1]); x1 = Math.max(x1, p[0]); z1 = Math.max(z1, p[1]); }
+          const hh = fw * (mn === 'pagoda' ? 1.5 : 1.1), b = { ring, bb: [x0, z0, x1, z1], h: hh, base: 0, t, id: w.id, area }; gridAdd(W.bgrid, x0, z0, x1, z1, b); T.blds.push(b);
+          if (t.name || t['name:en']) T.pois.push({ x: ri.cx, z: ri.cz, y: hh + 2.5, kind: 'temple', name: t['name:en'] || t.name });
+          continue;
+        }
         const G = tt === 'stupa' ? stupaGeo(ri.cx, ri.cz, Math.sqrt(area / Math.PI)) : pagodaGeo(ri.cx, ri.cz, Math.min(26, Math.max(3, Math.sqrt(area) * .92)), ri.ang, t.name + ' ' + (t['name:en'] || ''), hash(w.id + 11));
         G.parts.forEach(g => nplGeo.push(levelB(g, eb))); G.gold.forEach(g => goldGeo.push(levelB(g, eb)));
         if (tt === 'stupa') { const R = Math.sqrt(area / Math.PI), fl = []; for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; flagString(ri.cx, G.h * .8, ri.cz, ri.cx + Math.sin(a) * R * 1.6, 2, ri.cz + Math.cos(a) * R * 1.6, .03, fl); } fl.forEach(g => nplGeo.push(levelB(g, eb))); }
@@ -650,8 +662,8 @@ async function buildTile(T, data, sat) {
       else { treePts.push([x, z, .9 + rnd() * .6]); if (t.name || t['name:en']) T.pois.push({ x, z, y: 9, kind: 'tree', name: t['name:en'] || t.name }); }
     }
     else if (NP && t.amenity === 'place_of_worship' && templeType(t) && buildingAt(x, z) === 0 && !((nearestSeg(x, z) || { e: 9 }).e < 2.5)) { // small shrine temples mapped only as a point
-      const eb = TER.data ? terrainE(x, z) : 0, sz = 3 + hash(e.id) * 2.5, G = pagodaGeo(x, z, sz, hash(e.id + 1) * Math.PI, t.name || '', hash(e.id + 2));
-      G.parts.forEach(g => nplGeo.push(levelB(g, eb))); G.gold.forEach(g => goldGeo.push(levelB(g, eb)));
+      const sz = 2.6 + hash(e.id) * 1.6, bud = /buddhist/.test(t.religion || '') || /chaitya|stupa|bahal|bihar/i.test(t.name || ''), G = { h: sz * 1.3 };
+      placeModel(T, bud ? 'chaitya' : 'shrine', x, z, hash(e.id + 1) * Math.PI * 2, { w: sz });
       const rg = [[x - sz / 2, z - sz / 2], [x + sz / 2, z - sz / 2], [x + sz / 2, z + sz / 2], [x - sz / 2, z + sz / 2]], b = { ring: rg, bb: [x - sz / 2, z - sz / 2, x + sz / 2, z + sz / 2], h: G.h, base: 0, t, id: e.id, area: sz * sz }; gridAdd(W.bgrid, b.bb[0], b.bb[1], b.bb[2], b.bb[3], b); T.blds.push(b);
       const name = t['name:en'] || t.name; if (name) T.pois.push({ x, z, y: G.h + 2.5, kind: 'temple', name });
     }
@@ -659,6 +671,10 @@ async function buildTile(T, data, sat) {
     else if (t.highway && SIGKIND[t.highway] || t.railway === 'level_crossing') { const kind = t.railway === 'level_crossing' ? 'level_crossing' : t.highway; T.signals.push({ id: e.id, kind, x, z, phase: e.id % 25, state: {} }); }
     else { if (NP && (t.amenity === 'marketplace' || /^(clothes|convenience|general|fruit|greengrocer|gift|souvenir|kiosk|bakery|variety_store|jewelry|shoes|bag|tea|spices|craft|art|houseware|religion)$/.test(t.shop || '')) && srnd() < .8) { const nr = nearestSeg(x, z); if (nr && nr.e < 14 && nr.e > -1) { const dx = x - nr.x, dz = z - nr.z, L = Math.hypot(dx, dz) || 1, d = nr.s.w / 2 + 1.4, sx = nr.x + dx / L * d, sz = nr.z + dz / L * d; if (buildingAt(sx, sz) === 0) stallGeo(sx, sz, Math.atan2(-dx, -dz), srnd).forEach(g => nplGeo.push(levelB(g, TER.data ? terrainE(sx, sz) : 0))); } }
       const name = t['name:en'] || t.name; const k = poiKind(t); if (name && k) T.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
+  }
+  if (NP) { // famous places in this tile, and the old stone water taps (hiti / dhunge dhara)
+    for (const L of LANDMARKS) { const [lx, lz] = toW(L.lon, L.lat), [ti, tj] = tileOf(lx, lz); if (ti !== T.i || tj !== T.j) continue; placeModel(T, L.n, lx, lz, L.ang || 0, L.h ? { h: L.h } : { w: L.w }); const r = L.r * .7, rg = [[lx - r, lz - r], [lx + r, lz - r], [lx + r, lz + r], [lx - r, lz + r]], b = { ring: rg, bb: [lx - r, lz - r, lx + r, lz + r], h: L.h || L.w * .8, base: 0, t: { name: L.name }, id: 'lm' + L.n, area: 4 * r * r }; gridAdd(W.bgrid, b.bb[0], b.bb[1], b.bb[2], b.bb[3], b); T.blds.push(b); T.pois.push({ x: lx, z: lz, y: (L.h || L.w * .8) + 3, kind: 'temple', name: L.name }); }
+    for (const e of els) { if (e.type !== 'node') continue; const t = e.tags || {}; if (!/hiti|dhara|ढुङ्गे|हिटी/i.test((t.name || '') + ' ' + (t['name:en'] || '')) && !(t.amenity === 'drinking_water' && t.historic)) continue; const [x, z] = toW(e.lon, e.lat), [ti, tj] = tileOf(x, z); if (ti !== T.i || tj !== T.j || buildingAt(x, z) > 0) continue; placeModel(T, 'dhungedhara', x, z, hash(e.id) * Math.PI * 2, { w: 9 }); }
   }
   if (NP) { // market life: stalls scattered over the stone squares and along walking streets
     for (const ring of plazas) {
@@ -801,6 +817,37 @@ function pitchRoof(ring, y, rh, color) {
 }
 /* ================= NEPAL LOOK: Newari houses, pagoda temples, stupas, stone squares, street stalls ================= */
 const NP_PLAZAS = [];
+/* ---- real 3D models of Nepal's temples, stupas and statues (CC BY, credits in CREDITS.md) ---- */
+const GL = new GLTFLoader(); { const d = new DRACOLoader(); d.setDecoderPath('vendor/draco/'); GL.setDRACOLoader(d); }
+const MODEL = {}; // name -> promise of { scene, size }
+function loadModel(n) {
+  if (!MODEL[n]) MODEL[n] = GL.loadAsync('assets/nepal/' + n + '.glb').then(g => {
+    const sc = g.scene;
+    if (n === 'dharahara') { const kill = []; sc.traverse(o => { if (o.isMesh) { const b = new THREE.Box3().setFromObject(o), z = b.getSize(new THREE.Vector3()); if (z.x > 60 && z.y < 3) kill.push(o); } }); kill.forEach(o => o.parent.remove(o)); }
+    sc.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.userData.terr = true; m.userData.abs = true; if (m.map) m.map.anisotropy = 8; }); } });
+    sc.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(sc), c = b.getCenter(new THREE.Vector3());
+    const wrap = new THREE.Group(); sc.position.set(-c.x, -b.min.y, -c.z); wrap.add(sc);
+    return { scene: wrap, size: b.getSize(new THREE.Vector3()) };
+  }).catch(e => { console.warn('model', n, e); return null; });
+  return MODEL[n];
+}
+// famous places: the real model goes exactly where the place is, and the map's plain building there is left out
+const LANDMARKS = [
+  { n: 'kasthamandap', name: 'Kasthamandap', lat: 27.70427, lon: 85.30624, w: 20, r: 13 },
+  { n: 'swayambhu', name: 'Swayambhu Stupa', lat: 27.71492, lon: 85.29044, w: 32, r: 18 },
+  { n: 'boudha', name: 'Boudhanath Stupa', lat: 27.72149, lon: 85.36203, w: 96, r: 50 },
+  { n: 'dharahara', name: 'Dharahara', lat: 27.70057, lon: 85.31206, h: 72, r: 12 },
+  { n: 'kalabhairav', name: 'Kal Bhairav', lat: 27.70468, lon: 85.30742, h: 3.7, r: 3, ang: Math.PI / 2 }
+];
+function landmarkAt(x, z) { for (const L of LANDMARKS) { const [lx, lz] = toW(L.lon, L.lat); if (Math.hypot(x - lx, z - lz) < L.r) return L; } return null; }
+// put a model into a tile once it has loaded: fitted to a width or a height, turned, standing level on the ground
+function placeModel(T, n, x, z, ang, fit) {
+  loadModel(n).then(M => {
+    if (!M || !T.group || !TILES.has(T.key)) return;
+    const o = M.scene.clone(true), s = fit.h ? fit.h / M.size.y : fit.w / Math.max(M.size.x, M.size.z);
+    o.scale.setScalar(s); o.rotation.y = ang || 0; o.position.set(x, (TER.data ? terrainE(x, z) : 0) - .05, z); T.group.add(o);
+  });
+}
 const inNepal = () => O[1] > 26.2 && O[1] < 30.6 && O[0] > 79.9 && O[0] < 88.3;
 const NPL_TINTS = ['#ffffff', '#f6d9cf', '#f3e4b0', '#d7e5f0', '#dcebd0', '#f7dcc0', '#efe7f5', '#fbf3e4'];
 const lin = h => new THREE.Color(h).convertSRGBToLinear();
