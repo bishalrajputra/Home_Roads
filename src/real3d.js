@@ -108,11 +108,69 @@ function makeBike() {
   bar([0, .36, -.55], [0, .5, 0]); bar([0, .5, 0], [0, .95, -.15]); bar([0, .95, -.15], [0, .95, .42]); bar([0, .5, 0], [0, .95, .42]); bar([0, .95, .42], [0, .36, .55]); bar([0, .95, .42], [0, 1.1, .45]); bar([-.25, 1.1, .45], [.25, 1.1, .45]);
   return g;
 }
+/* ---------- plane and helicopter: fly over the real 3D city ---------- */
+const FL = { plane: null, heli: null, pos: new THREE.Vector3(), hdg: 0, pitch: 0, roll: 0, speed: 0, vy: 0, rotor: null };
+function makePlane() {
+  const g = new THREE.Group(), white = new THREE.MeshStandardMaterial({ color: 0xf2f4f7, metalness: .3, roughness: .4 }), red = new THREE.MeshStandardMaterial({ color: 0xc4161c, roughness: .5 }), glass = new THREE.MeshStandardMaterial({ color: 0x1d2a36, metalness: .4, roughness: .1 });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(.7, 7, 6, 14), white); body.rotation.x = Math.PI / 2; g.add(body);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(.55, 12, 8), glass); nose.scale.set(1, .7, 1.4); nose.position.set(0, .35, 3.3); g.add(nose);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(11, .14, 1.8), white); wing.position.set(0, -.2, .4); g.add(wing);
+  for (const s of [-1, 1]) { const tip = new THREE.Mesh(new THREE.BoxGeometry(.5, .16, 1.8), red); tip.position.set(s * 5.5, -.2, .4); g.add(tip); }
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(3.6, .1, 1), white); tail.position.set(0, .2, -3.9); g.add(tail);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(.12, 1.6, 1.2), red); fin.position.set(0, 1, -3.9); g.add(fin);
+  const prop = new THREE.Mesh(new THREE.BoxGeometry(2.2, .14, .05), new THREE.MeshStandardMaterial({ color: 0x222222 })); prop.position.set(0, 0, 4.25); g.add(prop); g.userData.prop = prop;
+  return g;
+}
+function makeHeli() {
+  const g = new THREE.Group(), paint = new THREE.MeshStandardMaterial({ color: 0x1e5bc6, metalness: .4, roughness: .35 }), dark = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: .6 }), glass = new THREE.MeshStandardMaterial({ color: 0x9fc6e6, metalness: .3, roughness: .05, transparent: true, opacity: .7 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1.3, 16, 12), paint); body.scale.set(1, .95, 1.6); body.position.y = 1.5; g.add(body);
+  const win = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2.2), glass); win.rotation.x = Math.PI / 2.2; win.position.set(0, 1.7, .9); g.add(win);
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(.18, .3, 4.5, 8), paint); boom.rotation.x = Math.PI / 2; boom.position.set(0, 1.8, -3.6); g.add(boom);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(.1, 1.2, .8), paint); fin.position.set(0, 2.3, -5.7); g.add(fin);
+  for (const s of [-1, 1]) { const sk = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 3.2, 6), dark); sk.rotation.x = Math.PI / 2; sk.position.set(s * .9, .1, 0); g.add(sk); const st = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, .7, 6), dark); st.position.set(s * .8, .45, 0); g.add(st); }
+  const rotor = new THREE.Group(); rotor.position.y = 3.05; g.add(rotor); for (let i = 0; i < 4; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(.25, .04, 9), dark); b.rotation.y = i * Math.PI / 4 * 2 / 2 + i * Math.PI / 4; rotor.add(b); }
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(.1, .1, .6, 6), dark); mast.position.y = 2.75; g.add(mast);
+  const tr = new THREE.Mesh(new THREE.BoxGeometry(.04, 1.4, .15), dark); tr.position.set(.15, 2.4, -5.7); g.add(tr); g.userData.rotor = rotor; g.userData.tr = tr;
+  return g;
+}
+function startFlight(m) {
+  if (!FL.plane) { FL.plane = makePlane(); FL.heli = makeHeli(); scene.add(FL.plane, FL.heli); }
+  FL.pos.set(P.pos.x, P.y + (m === 'plane' ? 150 : .2), P.pos.z); FL.hdg = P.hdg; FL.pitch = FL.roll = 0; FL.vy = 0; FL.speed = m === 'plane' ? 45 : 0;
+  cam.yaw = FL.hdg + Math.PI; cam.pitch = m === 'plane' ? .25 : .35; cam.dist = m === 'plane' ? 28 : 16;
+}
+function flightStep(dt) {
+  const k = keys, pl = V.mode === 'plane', obj = pl ? FL.plane : FL.heli;
+  const g = hitDown(FL.pos.x, FL.pos.z, FL.pos.y + 400), gy = g == null ? -1e9 : g;
+  if (pl) {
+    FL.speed = Math.max(28, Math.min(k.run ? 140 : 90, FL.speed + ((k.up ? 18 : 0) - (k.down ? 18 : 0)) * dt));
+    const turn = (k.left ? 1 : 0) - (k.right ? 1 : 0); FL.roll += (turn * .7 - FL.roll) * Math.min(1, dt * 2.5); FL.hdg += FL.roll * .9 * dt;
+    const climb = (k.rise ? 1 : 0) - (k.sink ? 1 : 0); FL.pitch += (climb * .35 - FL.pitch) * Math.min(1, dt * 2);
+    FL.pos.x += Math.sin(FL.hdg) * Math.cos(FL.pitch) * FL.speed * dt; FL.pos.z += Math.cos(FL.hdg) * Math.cos(FL.pitch) * FL.speed * dt; FL.pos.y += Math.sin(FL.pitch) * FL.speed * dt;
+    if (FL.pos.y < gy + 8) { FL.pos.y = gy + 8; FL.pitch = .3; tip('Too low! Pull up with Q.', 1500); }
+    obj.userData.prop.rotation.z += dt * 40;
+  } else {
+    const sp = k.run ? 40 : 18, want = ((k.up ? 1 : 0) - (k.down ? 1 : 0)) * sp; FL.speed += (want - FL.speed) * Math.min(1, dt * 1.5);
+    FL.hdg += ((k.left ? 1 : 0) - (k.right ? 1 : 0)) * 1.1 * dt;
+    const wantVy = ((k.rise ? 1 : 0) - (k.sink ? 1 : 0)) * 9; FL.vy += (wantVy - FL.vy) * Math.min(1, dt * 2);
+    FL.pos.x += Math.sin(FL.hdg) * FL.speed * dt; FL.pos.z += Math.cos(FL.hdg) * FL.speed * dt; FL.pos.y += FL.vy * dt;
+    if (FL.pos.y < gy + .2) { FL.pos.y = gy + .2; FL.vy = Math.max(0, FL.vy); }
+    FL.pitch += (-FL.speed / 40 * .25 - FL.pitch) * Math.min(1, dt * 3); FL.roll += (((k.left ? 1 : 0) - (k.right ? 1 : 0)) * -.12 - FL.roll) * Math.min(1, dt * 3);
+    const air = FL.pos.y > gy + .6 || k.rise; obj.userData.rotor.rotation.y += dt * (air ? 30 : 8); obj.userData.tr.rotation.x += dt * 40;
+  }
+  obj.position.copy(FL.pos); obj.rotation.set(0, 0, 0); obj.rotateY(FL.hdg); obj.rotateX(-FL.pitch); obj.rotateZ(pl ? -FL.roll : FL.roll);
+  cam.yaw += ((FL.hdg + Math.PI) - cam.yaw) * Math.min(1, dt * 2.5);
+  const tgt = FL.pos.clone().add(new THREE.Vector3(0, pl ? 2 : 2.5, 0)), back = new THREE.Vector3(Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch));
+  camera.position.copy(tgt).addScaledVector(back, cam.dist); if (camera.position.y < gy + 2) camera.position.y = gy + 2; camera.lookAt(tgt);
+  $('alt').textContent = Math.round(FL.pos.y - (g == null ? FL.pos.y : g)) + ' m up · ' + Math.round(Math.abs(FL.speed) * 3.6) + ' km/h';
+}
 function setMode(m) {
   if (cam.fly) toggleFly();
-  V.mode = m; V.speed = 0; ['walk', 'car', 'bike'].forEach(k => $('m_' + k).classList.toggle('on', k === m));
+  const was = V.mode; V.mode = m; V.speed = 0; ['walk', 'car', 'bike', 'plane', 'heli'].forEach(k => $('m_' + k).classList.toggle('on', k === m));
+  const fly = m === 'plane' || m === 'heli'; if (fly) startFlight(m); else if (was === 'plane' || was === 'heli') { const g = hitDown(FL.pos.x, FL.pos.z, FL.pos.y + 50); P.pos.set(FL.pos.x, 0, FL.pos.z); if (g != null) P.y = g; P.hdg = FL.hdg; }
+  if (FL.plane) { FL.plane.visible = m === 'plane'; FL.heli.visible = m === 'heli'; } $('alt').classList.toggle('hidden', !fly);
   if (!V.car) { V.car = makeCar(); V.bike = makeBike(); scene.add(V.car, V.bike); }
-  V.car.visible = m === 'car'; V.bike.visible = m === 'bike'; if (P.model) P.model.visible = m !== 'car';
+  V.car.visible = m === 'car'; V.bike.visible = m === 'bike'; if (P.model) P.model.visible = m === 'walk' || m === 'bike';
+  if (fly) { tip(m === 'plane' ? 'Plane: W faster, S slower, A D turn, Q climb, E dive, Shift for top speed.' : 'Helicopter: Q lift off, E down, W forward, S back, A D turn, Shift faster.', 5000); return; }
   if (m !== 'walk') cam.yaw = P.hdg + Math.PI;
   cam.dist = m === 'car' ? 9 : 6;
   tip(m === 'car' ? 'Car: W go, S brake or reverse, A D steer. Buildings and walls stop you.' : m === 'bike' ? 'Cycle: W pedal, S brake, A D steer.' : 'Walking.', 2600);
@@ -187,7 +245,7 @@ renderer.domElement.addEventListener('pointermove', e => { if (!drag) return; ca
 renderer.domElement.addEventListener('pointerup', () => drag = null);
 renderer.domElement.addEventListener('wheel', e => { cam.dist = Math.max(2.5, Math.min(cam.fly ? 2000 : 60, cam.dist * (e.deltaY > 0 ? 1.12 : .89))); }, { passive: true });
 const KM = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', ShiftLeft: 'run', ShiftRight: 'run', Space: 'jump', KeyQ: 'rise', KeyE: 'sink' };
-addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; if (KM[e.code]) { keys[KM[e.code]] = true; e.preventDefault(); } if (e.code === 'KeyV') toggleFly(); if (e.code === 'Digit1') setMode('walk'); if (e.code === 'Digit2') setMode('car'); if (e.code === 'Digit3') setMode('bike'); });
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; if (KM[e.code]) { keys[KM[e.code]] = true; e.preventDefault(); } if (e.code === 'KeyV') toggleFly(); if (e.code === 'Digit1') setMode('walk'); if (e.code === 'Digit2') setMode('car'); if (e.code === 'Digit3') setMode('bike'); if (e.code === 'Digit4') setMode('plane'); if (e.code === 'Digit5') setMode('heli'); });
 addEventListener('keyup', e => { if (KM[e.code]) keys[KM[e.code]] = false; });
 function toggleFly() { cam.fly = !cam.fly; if (cam.fly) { cam.fp.set(P.pos.x, P.y + 60, P.pos.z); cam.pitch = .7; } else cam.pitch = .32; $('bFly').classList.toggle('on', cam.fly); tip(cam.fly ? 'Drone camera: W A S D to fly, Q up, E down, drag to look. Press V to walk again.' : 'Walking again.'); }
 
@@ -207,6 +265,8 @@ function frame() {
     if (keys.rise) cam.fp.y += sp; if (keys.sink) cam.fp.y -= sp;
     camera.position.copy(cam.fp); camera.lookAt(cam.fp.clone().add(look));
     if (P.model) play('Idle');
+  } else if (ground.ok && (V.mode === 'plane' || V.mode === 'heli')) {
+    flightStep(dt);
   } else if (ground.ok && V.mode !== 'walk') {
     vehicleStep(dt);
     const tgt = new THREE.Vector3(P.pos.x, P.y + (V.mode === 'car' ? 1.6 : 1.5), P.pos.z), back = new THREE.Vector3(Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch));
@@ -232,7 +292,7 @@ function frame() {
   } else { camera.position.set(0, 3200, 1400); camera.lookAt(0, 1300, 0); }
   if (P.mixer) P.mixer.update(dt);
   if (ground.ok) { if (!NPC.length && !ground.moved && performance.now() - ground.t0 > 4000) spawnPeople(); updatePeople(dt); }
-  if (tiles) { tiles.errorTarget = DETAIL; camera.updateMatrixWorld(); tiles.update(); const at = tiles.getAttributions(); $('attr').textContent = 'Google · ' + at.filter(a => a.type === 'string').map(a => a.value).join(' · ') + ' · Person: three.js / Mixamo'; }
+  if (tiles) { tiles.errorTarget = V.mode === 'plane' ? 12 : V.mode === 'heli' && FL.pos.y - P.y > 60 ? 8 : DETAIL; camera.updateMatrixWorld(); tiles.update(); const at = tiles.getAttributions(); $('attr').textContent = 'Google · ' + at.filter(a => a.type === 'string').map(a => a.value).join(' · ') + ' · Person: three.js / Mixamo'; }
   renderer.render(scene, camera);
 }
 frame();
@@ -243,7 +303,7 @@ $('places').querySelectorAll('button').forEach(b => b.onclick = () => goPlace(PL
 function goPlace(p) { clearPeople(); if (V.mode !== 'walk') setMode('walk'); place = p; store.set('r3dPlace', p); P.pos.set(0, 0, 0); P.hdg = p.hdg || 0; cam.fly = false; const k = store.get('gkey', ''); if (k) startTiles(k); }
 $('ksave').onclick = () => { const k = $('kin').value.trim(); if (k.length < 20 || !/^(AIza|eyJ)/.test(k)) { $('kerr').textContent = 'That does not look like a Google API key (AIza…) or a Cesium ion token (eyJ…).'; return; } store.set('gkey', k); $('keybox').classList.add('hidden'); $('kerr').textContent = ''; startTiles(k); };
 $('bKey').onclick = () => { $('kin').value = store.get('gkey', ''); $('keybox').classList.remove('hidden'); };
-$('bFly').onclick = toggleFly; ['walk', 'car', 'bike'].forEach(m => $('m_' + m).onclick = () => setMode(m));
+$('bFly').onclick = toggleFly; ['walk', 'car', 'bike', 'plane', 'heli'].forEach(m => $('m_' + m).onclick = () => setMode(m));
 $('sform').onsubmit = async e => {
   e.preventDefault(); const q = $('sq').value.trim(); if (!q) return;
   try { const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=' + encodeURIComponent(q)); const j = await r.json(); if (!j.length) { tip('Place not found.'); return; } goPlace({ n: j[0].display_name.split(',')[0], lat: +j[0].lat, lon: +j[0].lon, hdg: 0 }); } catch (err) { tip('Search failed.'); }
