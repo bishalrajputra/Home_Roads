@@ -15,6 +15,8 @@ These models were changed for the game: textures resized and compressed, meshes 
 | Buddhist Stupa Shrine Realistic Low Poly | nepalvr360 | https://sketchfab.com/3d-models/bf73366362cb42bba9d10fd96568741a |
 | Shrine (Temple) Low Poly Photogrammetry | nepalvr360 | https://sketchfab.com/3d-models/1f5bf7002a1341d4aa7d417f54178b8d |
 | Stone Tap Fountain (Dhunge Dhara) with Algae | nepalvr360 | https://sketchfab.com/3d-models/38aa9a9e585d4bcd956897b472165fd0 |
+| Business Man - Low Polygon game character | manoeldarochadeoliveira | https://sketchfab.com/3d-models/business-man-low-polygon-game-character-b6f6740f883b4749abac47af0045a9dd |
+| Cycle Bike Lowpoly | 00amza | https://sketchfab.com/3d-models/cycle-bike-lowpoly-24f877a58bf24f11a72c6da508225528 |
 
 ## Data
 Map data © OpenStreetMap contributors (ODbL). Terrain: Tilezen terrain tiles. Satellite imagery: Esri World Imagery.

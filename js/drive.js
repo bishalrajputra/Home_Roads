@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -1617,7 +1618,20 @@ function poseWalk(P, ph, amt) {
   P.armL.rotation.x = -a * .8; P.armR.rotation.x = a * .8; P.elbL.rotation.x = .2 + Math.max(0, a) * .5; P.elbR.rotation.x = .2 + Math.max(0, -a) * .5;
   P.body.position.y = Math.abs(Math.cos(ph)) * amt * .05;
 }
+// real 3D people with a skeleton and real walk / run / idle / talk animations (CC BY, see CREDITS.md)
+const PEOPLE = { man: null };
+GL.loadAsync('assets/people/man.glb').then(g => { g.scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } }); PEOPLE.man = g; }).catch(e => console.warn('people', e));
+function realHuman(kind = 'man') {
+  const M = PEOPLE[kind]; if (!M) return null;
+  const g = new THREE.Group(), inner = cloneSkinned(M.scene); inner.rotation.y = Math.PI; g.add(inner); g.add(shadowBlob(.7, .7));
+  const mixer = new THREE.AnimationMixer(inner), A = {}; for (const [k, n] of [['walk', 'Rig|walk'], ['run', 'Rig|run'], ['idle', 'Rig|idle'], ['talk', 'Rig|cycle_talking']]) { const c = M.animations.find(a => a.name === n); if (c) A[k] = mixer.clipAction(c); }
+  g.userData.real = { mixer, A, cur: null, t: Math.random() * 3 };
+  g.userData.act = (k, ts = 1) => { const R = g.userData.real, a = R.A[k]; if (!a) return; a.timeScale = ts; if (R.cur === a) return; a.reset().fadeIn(.25).play(); if (R.cur) R.cur.fadeOut(.25); R.cur = a; };
+  g.userData.act('idle'); mixer.update(Math.random() * 2); return g;
+}
+function realStep(m, dt, speed) { const R = m.userData.real; if (!R) return false; const u = m.userData; if (u.until > LIFE.t) m.userData.act('talk'); else if (speed > 3.2) m.userData.act('run', Math.min(1.4, speed / 5)); else if (speed > .2) m.userData.act('walk', Math.min(1.6, speed / 1.4)); else m.userData.act('idle'); R.mixer.update(dt); return true; }
 function walkAnim(h, dt) {
+  if (realStep(h, dt, Math.abs(S.speed))) return;
   const sp = Math.abs(S.speed); S.stride = (S.stride || 0) + dt * (sp * 3.2 + .001); poseWalk(h.parts, S.stride, Math.min(.65, sp * .26));
 }
 function walkPhysics(dt) {
@@ -1653,7 +1667,7 @@ function toggleWalk() {
     if (Math.abs(S.speed) > 2) { tip('Stop first, then get out.'); return; }
     parked = player; parked.position.set(S.pos.x, S.y + .02, S.pos.z); parked.rotation.set(0, -S.heading * D2R, 0);
     const rx = Math.cos(S.heading * D2R), rz = Math.sin(S.heading * D2R), side = (S.veh === 'car' ? 1.9 : 1) * (S.leftHand ? 1 : -1);
-    player = makeHuman(S.char, 'walker', myLook()); scene.add(player); S.pos.x += rx * side; S.pos.z += rz * side; S.speed = 0; S.walk = true;
+    player = (S.char === 'male' && realHuman()) || makeHuman(S.char, 'walker', myLook()); scene.add(player); S.pos.x += rx * side; S.pos.z += rz * side; S.speed = 0; S.walk = true;
     $('bWalk').classList.add('on'); tip('You are walking. W to walk, Shift to run. Come back and press F to get in.', 3600);
   } else {
     const d = Math.hypot(parked.position.x - S.pos.x, parked.position.z - S.pos.z);
@@ -1759,13 +1773,13 @@ function spawnWalker() {
   if (!near.length) return; const sg = pick(near), t = Math.random(), dir = Math.random() < .5 ? 1 : -1;
   const side = sg.way.t.highway === 'footway' || sg.way.t.highway === 'path' || sg.way.t.highway === 'pedestrian' ? 0 : (sg.w / 2 + 1.1) * (Math.random() < .5 ? 1 : -1);
   const x = sg.a[0] + (sg.b[0] - sg.a[0]) * t, z = sg.a[1] + (sg.b[1] - sg.a[1]) * t; if (Math.hypot(x - S.pos.x, z - S.pos.z) < 25) return;
-  const m = makeHuman(Math.random() < .5 ? 'female' : 'male', 'walker'); scene.add(m);
+  const fem = Math.random() < .5, m = (!fem && Math.random() < .35 && realHuman()) || makeHuman(fem ? 'female' : 'male', 'walker'); scene.add(m);
   LIFE.walkers.push({ m, sg, t, dir, side, v: 1.1 + Math.random() * .5, ph: Math.random() * 6 });
 }
 function updateWalkers(dt) {
   for (let i = LIFE.walkers.length - 1; i >= 0; i--) {
     const w = LIFE.walkers[i], sg = w.sg, L = Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]) || 1;
-    if (w.hold > 0) { w.hold -= dt; continue; }
+    if (w.hold > 0) { w.hold -= dt; realStep(w.m, dt, 0); continue; }
     w.t += w.dir * w.v * dt / L;
     if (w.t > 1 || w.t < 0) { // continue onto a connected piece of the same street, or turn back
       const end = w.t > 1 ? sg.b : sg.a; let nxt = null; for (const c of gridNear(W.grid, end[0], end[1])) { if (c === sg) continue; if (Math.hypot(c.a[0] - end[0], c.a[1] - end[1]) < .5) { nxt = [c, 0, 1]; break; } if (Math.hypot(c.b[0] - end[0], c.b[1] - end[1]) < .5) { nxt = [c, 1, -1]; break; } }
@@ -1776,7 +1790,7 @@ function updateWalkers(dt) {
     if (Math.hypot(x - S.pos.x, z - S.pos.z) > 200) { scene.remove(w.m); LIFE.walkers.splice(i, 1); continue; }
     // stop for the player
     const pd = Math.hypot(x - S.pos.x, z - S.pos.z), stop = pd < 2.2;
-    if (!stop) { w.m.position.set(x, terrainE(x, z), z); w.m.rotation.y = -hdgOf(dx, dz) * D2R; w.ph += dt * w.v * 3.2; poseWalk(w.m.parts, w.ph, .5); } else poseWalk(w.m.parts, 0, 0);
+    if (!stop) { w.m.position.set(x, terrainE(x, z), z); w.m.rotation.y = -hdgOf(dx, dz) * D2R; w.ph += dt * w.v * 3.2; if (!realStep(w.m, dt, w.v)) poseWalk(w.m.parts, w.ph, .5); } else if (!realStep(w.m, dt, 0)) poseWalk(w.m.parts, 0, 0);
   }
   if (LIFE.walkers.length < (S.gfx === 'high' ? 22 : 12) && Math.random() < .08) spawnWalker();
 }
@@ -2077,7 +2091,7 @@ function poseNamaste(P, k) { P.armL.rotation.x = P.armR.rotation.x = .5 * k; P.a
 function poseFlinch(P, k) { P.armL.rotation.x = P.armR.rotation.x = 1.9 * k; P.armL.rotation.z = -.4 * k; P.armR.rotation.z = .4 * k; P.elbL.rotation.x = P.elbR.rotation.x = .3; P.body.position.y = .12 * k; }
 let namT = 0, namCool = 0;
 function namaste() {
-  if (namCool > 0 || !S.running) return; namCool = 1.2; namT = 2;
+  if (namCool > 0 || !S.running) return; namCool = 1.2; namT = 2; if (player.userData.real) player.userData.until = LIFE.t + 2;
   bubble(player, 'नमस्ते!', 'Namaste!', 2200, S.walk ? 2.25 : S.veh === 'car' ? 2.4 : 2.3);
   nearPeople(16).slice(0, 5).forEach((p, i) => setTimeout(() => {
     if (!p.m.parent) return; const u = p.m.userData; u.react = 'namaste'; u.until = LIFE.t + 2.6; if (p.w) p.w.hold = 2.8; faceMe(p.m); const r = p.q && p.q.act === 'sell' && Math.random() < .5 ? VENDOR() : REPLY(); bubble(p.m, r[0], r[1], 2800);
@@ -2102,14 +2116,14 @@ function peopleTick(dt) {
   const now = LIFE.t;
   for (const p of nearPeople(20)) {
     const u = p.m.userData, P = p.m.parts;
-    if (u.until > now) { const k = Math.min(1, (u.until - now) * 3, (now - (u.until - (u.react === 'namaste' ? 2.6 : .7))) * 4); if (u.react === 'namaste') poseNamaste(P, k); else poseFlinch(P, k); continue; }
+    if (u.until > now) { if (!P) continue; const k = Math.min(1, (u.until - now) * 3, (now - (u.until - (u.react === 'namaste' ? 2.6 : .7))) * 4); if (u.react === 'namaste') poseNamaste(P, k); else poseFlinch(P, k); continue; }
     if (chatT < 0 && p.d < (p.q ? 7 : 2.6) && !u.chat) {
       u.chat = 1; chatT = 4;
       const r = p.q && p.q.act === 'sell' ? VENDOR() : p.q && p.q.act === 'cook' ? FOOD() : moving && Math.abs(S.speed) > 6 ? pick([['ए, बिस्तारै!', 'Hey, go slow!'], ['ध्यान दिनुस्!', 'Watch out!']]) : Math.random() < .5 ? REPLY() : pick([['माफ गर्नुस्', 'Excuse me'], ['आज घाम राम्रो छ', 'Lovely sun today']]);
       if (Math.random() < .55) bubble(p.m, r[0], r[1], 2400);
     }
   }
-  if (namT > 0) { namT -= dt; if (S.walk && player.parts) poseNamaste(player.parts, Math.min(1, namT * 3, (2 - namT) * 5)); }
+  if (namT > 0) { namT -= dt; if (S.walk && player.parts && player.parts.armL) poseNamaste(player.parts, Math.min(1, namT * 3, (2 - namT) * 5)); }
 }
 /* ---- clothes people wear in Nepal ---- */
 const NP_FEM = ['#b71c1c', '#c2185b', '#ad1457', '#e65100', '#6a1b9a', '#00695c', '#d84315', '#f9a825', '#880e4f'], NP_MEN = ['#e8e2d0', '#f5f5f5', '#455a64', '#5d4037', '#1565c0', '#2e7d32', '#37474f', '#795548'];
