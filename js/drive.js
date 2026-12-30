@@ -90,7 +90,9 @@ scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x55503f, 1.0); scene.add(hemi);
 scene.fog = new THREE.Fog(0xcfdde8, 250, 1500);
 const headL = new THREE.SpotLight(0xfff2d0, 0, 90, 0.5, 0.5, 1.2); const headT = new THREE.Object3D(); scene.add(headL, headT); headL.target = headT;
-let composer, bloom, grade;
+let composer, bloom, grade, blurPass;
+// motion blur: the edges of the picture smear outwards from the middle when you go fast
+const MBLUR = { uniforms: { tDiffuse: { value: null }, amt: { value: 0 } }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'uniform sampler2D tDiffuse; uniform float amt; varying vec2 vUv; void main() { vec2 d = vUv - vec2(.5, .55); float k = amt * smoothstep(.12, .6, length(d)); vec4 c = vec4(0.); for (int i = 0; i < 10; i++) { c += texture2D(tDiffuse, vUv - d * k * float(i) / 10.); } gl_FragColor = c / 10.; }' };
 // film look: a touch more colour, warm light in the morning and evening, darker corners
 const GRADE = { uniforms: { tDiffuse: { value: null }, warm: { value: 0 }, vig: { value: .32 }, sat: { value: 1.1 } }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'uniform sampler2D tDiffuse; uniform float warm, vig, sat; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(.2126, .7152, .0722)); c.rgb = mix(vec3(l), c.rgb, sat); c.rgb *= mix(vec3(1.), vec3(1.08, 1., .86), warm); vec2 d = vUv - .5; c.rgb *= 1. - vig * dot(d, d) * 1.8; gl_FragColor = c; }' };
 function setupComposer() {
@@ -98,6 +100,7 @@ function setupComposer() {
   composer.addPass(new RenderPass(scene, camera));
   bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.5, 0.85); composer.addPass(bloom);
   grade = new ShaderPass(GRADE); composer.addPass(grade);
+  blurPass = new ShaderPass(MBLUR); blurPass.enabled = false; composer.addPass(blurPass);
   composer.addPass(new OutputPass());
 }
 setupComposer();
@@ -668,7 +671,7 @@ async function buildTile(T, data, sat) {
       const rg = [[x - sz / 2, z - sz / 2], [x + sz / 2, z - sz / 2], [x + sz / 2, z + sz / 2], [x - sz / 2, z + sz / 2]], b = { ring: rg, bb: [x - sz / 2, z - sz / 2, x + sz / 2, z + sz / 2], h: G.h, base: 0, t, id: e.id, area: sz * sz }; gridAdd(W.bgrid, b.bb[0], b.bb[1], b.bb[2], b.bb[3], b); T.blds.push(b);
       const name = t['name:en'] || t.name; if (name) T.pois.push({ x, z, y: G.h + 2.5, kind: 'temple', name });
     }
-    else if (t.highway === 'street_lamp') lampPts.push([x, z, 0, 0]);
+    else if (t.highway === 'street_lamp') { lampPts.push([x, z, 0, 0]); LAMPS.push([x, z, 6]); }
     else if (t.highway && SIGKIND[t.highway] || t.railway === 'level_crossing') { const kind = t.railway === 'level_crossing' ? 'level_crossing' : t.highway; T.signals.push({ id: e.id, kind, x, z, phase: e.id % 25, state: {} }); }
     else { if (NP && (t.amenity === 'marketplace' || /^(clothes|convenience|general|fruit|greengrocer|gift|souvenir|kiosk|bakery|variety_store|jewelry|shoes|bag|tea|spices|craft|art|houseware|religion)$/.test(t.shop || '')) && srnd() < .8) { const nr = nearestSeg(x, z); if (nr && nr.e < 14 && nr.e > -1) { const dx = x - nr.x, dz = z - nr.z, L = Math.hypot(dx, dz) || 1, d = nr.s.w / 2 + 1.4, sx = nr.x + dx / L * d, sz = nr.z + dz / L * d; if (buildingAt(sx, sz) === 0) stallGeo(sx, sz, Math.atan2(-dx, -dz), srnd).forEach(g => nplGeo.push(levelB(g, TER.data ? terrainE(sx, sz) : 0))); } }
       const name = t['name:en'] || t.name; const k = poiKind(t); if (name && k) T.pois.push({ x, z, y: buildingAt(x, z) + 2.5, kind: k, name: name + (t.shop && t.shop !== 'yes' ? ' · ' + t.shop.replace(/_/g, ' ') : '') }); }
@@ -695,6 +698,7 @@ async function buildTile(T, data, sat) {
           if (buildingAt(x, z) > 0) { prev = null; continue; } const e = TER.data ? terrainE(x, z) : 0, pg = colGeo(new THREE.CylinderGeometry(.08, .12, 8, 6), '#a3a39c'); pg.translate(x, 4, z); nplGeo.push(levelB(pg, e));
           const cb = colGeo(new THREE.BoxGeometry(1.2, .08, .08), '#7d7d76'); cb.rotateY(-Math.atan2(uz, ux)); cb.translate(x, 7.4, z); nplGeo.push(levelB(cb, e));
           if (prev) { const nW = 3 + (hash(way.id + i) * 4 | 0); for (let k = 0; k < nW; k++) { const h = 7.5 - k * .32, dx = (k % 3 - 1) * .45 * -uz, dz = (k % 3 - 1) * .45 * ux; wireSag([prev[0] + dx, prev[1] + h, prev[2] + dz], [x + dx, e + h, z + dz], .02 + k * .006, wires); } }
+          if (hash(way.id + i * 7 + next) < .45) LAMPS.push([x + uz * side * .6, z - ux * side * .6, 7.2]);
           prev = [x, e, z]; }
         acc += L; }
     }
@@ -817,7 +821,7 @@ function pitchRoof(ring, y, rh, color) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
 }
 /* ================= NEPAL LOOK: Newari houses, pagoda temples, stupas, stone squares, street stalls ================= */
-const NP_PLAZAS = [];
+const NP_PLAZAS = [], LAMPS = []; // LAMPS: [x, z, height] of every street light, for real light pools at night
 /* ---- real 3D models of Nepal's temples, stupas and statues (CC BY, credits in CREDITS.md) ---- */
 const GL = new GLTFLoader(); { const d = new DRACOLoader(); d.setDecoderPath('vendor/draco/'); GL.setDRACOLoader(d); }
 const MODEL = {}; // name -> promise of { scene, size }
@@ -2236,3 +2240,102 @@ function foundTick(dt) {
   }
 }
 FRAME_HOOKS.push(dt => { if (!S.running || INSIDE) return; peopleTick(dt); animalsTick(dt); foundTick(dt); updateBubbles(); });
+
+
+/* ================= GRAPHICS: normal maps, raymarched clouds, lamp light falloff, GPU particles, light trails, motion blur ================= */
+// bumpy surfaces: a normal map made from each texture's own light and dark (bricks, stone joints, window frames stand out in the light)
+function normalFrom(tex, k = 2) {
+  const src = tex.image, w = src.width, h = src.height, d = src.getContext('2d').getImageData(0, 0, w, h).data, L = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) L[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), o = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const l = (xx, yy) => L[((yy + h) % h) * w + ((xx + w) % w)], dx = (l(x + 1, y) - l(x - 1, y)) * k, dy = (l(x, y + 1) - l(x, y - 1)) * k, n = 1 / Math.hypot(dx, dy, 1), j = (y * w + x) * 4;
+    o.data[j] = (-dx * n * .5 + .5) * 255; o.data[j + 1] = (dy * n * .5 + .5) * 255; o.data[j + 2] = (n * .5 + .5) * 255; o.data[j + 3] = 255;
+  }
+  g.putImageData(o, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = tex.wrapS; t.wrapT = tex.wrapT; t.repeat.copy(tex.repeat); t.anisotropy = 8; t.colorSpace = THREE.NoColorSpace; return t;
+}
+(function upgradeMaterials() {
+  const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  const bump = (m, k, sc) => { if (!m || !m.map || !m.map.image || !m.map.image.getContext) return; m.map.anisotropy = aniso; m.normalMap = normalFrom(m.map, k); m.normalScale.set(sc, sc); m.needsUpdate = true; };
+  for (const k in FACADE) { bump(FACADE[k], k === 'glass' ? 1 : 3, k === 'newari' || k === 'brick' ? 1.2 : .8); if (k === 'glass') { FACADE[k].metalness = .6; FACADE[k].roughness = .15; } }
+  bump(MAT.plaza, 3, 1); bump(MAT.kerb, 2, .6); bump(MAT.side, 2, .6);
+  for (const s of ['hw', 'major', 'minor', 'paving', 'dirt', 'cycle', 'plain']) { const m = MAT['road_' + s]; if (m) { bump(m, s === 'paving' ? 3 : 1.5, s === 'paving' ? 1 : .5); m.roughness = .78; } }
+})();
+
+// 3D clouds drawn by ray marching through a layer of noise in the sky; light comes from the real sun
+const RCLOUD = new THREE.Mesh(new THREE.SphereGeometry(4000, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
+  uniforms: { uTime: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uCam: { value: new THREE.Vector3() }, uCover: { value: .42 }, uLight: { value: new THREE.Color(1, 1, 1) }, uShade: { value: new THREE.Color(.55, .6, .7) } },
+  vertexShader: 'varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+  fragmentShader: `uniform float uTime, uCover; uniform vec3 uSun, uCam, uLight, uShade; varying vec3 vW;
+float h3(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float n3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y), mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z); }
+float fbm(vec3 p) { float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * n3(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= .5; } return s; }
+float dens(vec3 p) { vec3 q = p * .0016 + vec3(uTime * .012, 0., uTime * .004); float h = clamp((p.y - 900.) / 700., 0., 1.); float shape = smoothstep(0., .25, h) * smoothstep(1., .55, h); return max(0., fbm(q) - (1. - uCover)) * shape * 2.2; }
+void main() {
+  vec3 rd = normalize(vW - uCam); if (rd.y < .02) discard;
+  float t0 = (900. - uCam.y) / rd.y, t1 = (1600. - uCam.y) / rd.y; t0 = max(t0, 0.); if (t1 < 0.) discard;
+  float st = (t1 - t0) / 22., T = 1.; vec3 col = vec3(0.); float t = t0 + st * h3(vW * .37);
+  for (int i = 0; i < 22; i++) { vec3 p = uCam + rd * t; float d = dens(p); if (d > .01) { float ds = dens(p + uSun * 120.); vec3 c = mix(uShade, uLight, exp(-ds * 2.5)); float a = 1. - exp(-d * st * .012); col += T * a * c; T *= 1. - a; if (T < .03) break; } t += st; }
+  float fade = smoothstep(.02, .15, rd.y); gl_FragColor = vec4(col / max(1. - T, .001), (1. - T) * fade); }`
+}));
+RCLOUD.renderOrder = -1; RCLOUD.frustumCulled = false; scene.add(RCLOUD);
+
+// street lamps light up the road around them at night (light gets weaker with distance, like real lamps)
+const LPOOL = []; for (let i = 0; i < 8; i++) { const l = new THREE.PointLight(0xffc98a, 0, 26, 2); scene.add(l); LPOOL.push(l); }
+const LBULB = new THREE.InstancedMesh(new THREE.SphereGeometry(.22, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffe2b0 }), 200); LBULB.count = 0; LBULB.frustumCulled = false; scene.add(LBULB);
+let lampT = 0;
+function lampTick(dt) {
+  if ((lampT -= dt) > 0) return; lampT = .4;
+  const night = !/day|golden/.test(S.time), near = [];
+  if (LAMPS.length > 20000) LAMPS.splice(0, LAMPS.length - 20000);
+  if (night) for (const L of LAMPS) { const d = Math.hypot(L[0] - S.pos.x, L[1] - S.pos.z); if (d < 160) near.push([d, L]); }
+  near.sort((a, b) => a[0] - b[0]);
+  LPOOL.forEach((l, i) => { const n = near[i]; if (!n) { l.intensity = 0; return; } const [x, z, h] = n[1]; l.position.set(x, terrainE(x, z) + h - .4, z); l.intensity = 38; });
+  const M = new THREE.Matrix4(); let c = 0; for (const [, L] of near) { if (c >= 200) break; M.makeTranslation(L[0], terrainE(L[0], L[1]) + L[2] - .3, L[1]); LBULB.setMatrixAt(c++, M); } LBULB.count = c; LBULB.instanceMatrix.needsUpdate = true;
+}
+
+// GPU particles: exhaust smoke and road dust. The graphics chip moves and fades every puff; we only say where and when each starts
+const PN = 700, PGEO = new THREE.BufferGeometry(), pStart = new Float32Array(PN * 3), pVel = new Float32Array(PN * 3), pBirth = new Float32Array(PN).fill(-99), pKind = new Float32Array(PN);
+PGEO.setAttribute('position', new THREE.BufferAttribute(pStart, 3)); PGEO.setAttribute('vel', new THREE.BufferAttribute(pVel, 3)); PGEO.setAttribute('birth', new THREE.BufferAttribute(pBirth, 1)); PGEO.setAttribute('kind', new THREE.BufferAttribute(pKind, 1));
+const PMAT = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uTime: { value: 0 }, uTex: { value: smokeTex() }, uScale: { value: 600 }, uB: { value: 1 } },
+  vertexShader: 'attribute vec3 vel; attribute float birth, kind; uniform float uTime, uScale; varying float vA, vK; void main() { float age = uTime - birth, life = kind > .5 ? 1.6 : 2.4; vA = age < 0. || age > life ? 0. : (1. - age / life) * (kind > .5 ? .4 : .22); vK = kind; vec3 p = position + vel * age + vec3(0., (kind > .5 ? .2 : .55) * age * age, 0.); vec4 mv = modelViewMatrix * vec4(p, 1.); gl_PointSize = (kind > .5 ? .7 + age * .6 : .18 + age * .5) * uScale / -mv.z; gl_Position = projectionMatrix * mv; }',
+  fragmentShader: 'uniform sampler2D uTex; uniform float uB; varying float vA, vK; void main() { vec4 t = texture2D(uTex, gl_PointCoord); vec3 c = vK > .5 ? vec3(.62, .52, .4) : vec3(.72, .72, .74); gl_FragColor = vec4(c * uB, t.a * vA); }' });
+const PTS = new THREE.Points(PGEO, PMAT); PTS.frustumCulled = false; scene.add(PTS);
+let pHead = 0, pAcc = 0, pClock = 0;
+function emit(x, y, z, vx, vy, vz, kind) { const i = pHead; pHead = (pHead + 1) % PN; pStart.set([x, y, z], i * 3); pVel.set([vx, vy, vz], i * 3); pBirth[i] = pClock; pKind[i] = kind; }
+function particlesTick(dt) {
+  pClock += dt; PMAT.uniforms.uTime.value = pClock; PMAT.uniforms.uB.value = S.time === 'night' ? .18 : S.time === 'day' ? 1 : .75; PMAT.uniforms.uScale.value = innerHeight * .9;
+  if (S.walk || INSIDE) return;
+  const sp = Math.abs(S.speed), fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R), rx = -fz, rz = fx, car = S.veh === 'car', moto = !car && S.veh !== 'bike' && S.veh !== 'cycle';
+  pAcc += dt * ((car ? 10 : moto ? 8 : 0) + (S.onRoad ? 0 : sp * 3)); let n = Math.floor(pAcc); pAcc -= n; if (n > 12) n = 12;
+  for (let k = 0; k < n; k++) {
+    const off = !S.onRoad && Math.random() < .7, back = car ? 2.3 : 1, side = car ? .5 : .18, x = S.pos.x - fx * back + rx * side * (off ? (Math.random() - .5) * 3 : 1), z = S.pos.z - fz * back + rz * side * (off ? (Math.random() - .5) * 3 : 1);
+    emit(x, S.y + (off ? .15 : .35), z, -fx * (1 + sp * .15) + (Math.random() - .5), Math.random() * .3, -fz * (1 + sp * .15) + (Math.random() - .5), off ? 1 : 0);
+  }
+  PGEO.attributes.position.needsUpdate = PGEO.attributes.vel.needsUpdate = PGEO.attributes.birth.needsUpdate = PGEO.attributes.kind.needsUpdate = true;
+}
+
+// light trails: at night your tail lights leave a glowing red streak when you go fast
+const TRN = 48, TGEO = new THREE.BufferGeometry(), tPos = new Float32Array(TRN * 2 * 3), tA = new Float32Array(TRN * 2), tHist = [];
+const tIdx = []; for (let i = 0; i < TRN - 1; i++) { const a = i * 2; tIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+TGEO.setAttribute('position', new THREE.BufferAttribute(tPos, 3)); TGEO.setAttribute('alpha', new THREE.BufferAttribute(tA, 1)); TGEO.setIndex(tIdx);
+const TRAIL = new THREE.Mesh(TGEO, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uOn: { value: 0 } }, vertexShader: 'attribute float alpha; varying float vA; void main() { vA = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'uniform float uOn; varying float vA; void main() { gl_FragColor = vec4(1., .08, .04, vA * uOn); }' }));
+TRAIL.frustumCulled = false; scene.add(TRAIL);
+function trailTick(dt) {
+  const on = !S.walk && !INSIDE && !/day/.test(S.time) && Math.abs(S.speed) > 8;
+  TRAIL.material.uniforms.uOn.value += ((on ? 1 : 0) - TRAIL.material.uniforms.uOn.value) * Math.min(1, dt * 3);
+  const fx = Math.sin(S.heading * D2R), fz = -Math.cos(S.heading * D2R), back = S.veh === 'car' ? 2.15 : .95;
+  tHist.unshift([S.pos.x - fx * back, S.y + (S.veh === 'car' ? .78 : .85), S.pos.z - fz * back, -fz, fx]); if (tHist.length > TRN) tHist.length = TRN;
+  for (let i = 0; i < TRN; i++) { const h = tHist[Math.min(i, tHist.length - 1)], w = (S.veh === 'car' ? .7 : .08) + .05; tPos.set([h[0] + h[3] * w, h[1], h[2] + h[4] * w, h[0] - h[3] * w, h[1], h[2] - h[4] * w], i * 6); tA[i * 2] = tA[i * 2 + 1] = .7 * (1 - i / TRN); }
+  TGEO.attributes.position.needsUpdate = TGEO.attributes.alpha.needsUpdate = true;
+}
+
+FRAME_HOOKS.push(dt => {
+  if (!S.running) return;
+  const hi = S.gfx === 'high', U = RCLOUD.material.uniforms;
+  RCLOUD.visible = hi && S.time !== 'night'; clouds.visible = !RCLOUD.visible;
+  if (RCLOUD.visible) { RCLOUD.position.copy(camera.position); U.uCam.value.copy(camera.position); U.uTime.value += dt; U.uSun.value.copy(sunDir); const gold = S.time !== 'day'; U.uLight.value.setRGB(1, gold ? .82 : .98, gold ? .62 : .95); U.uShade.value.setRGB(gold ? .5 : .55, gold ? .45 : .6, gold ? .5 : .7); }
+  lampTick(dt); particlesTick(dt); trailTick(dt);
+  const amt = INSIDE || S.walk ? 0 : Math.max(0, Math.min(.06, (Math.abs(S.speed) - 18) / 600)); blurPass.enabled = hi && amt > .002; blurPass.uniforms.amt.value = amt;
+});
